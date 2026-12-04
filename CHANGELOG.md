@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-04
+
+Dependency release: `box-image-pyramid` moves from 0.4.2 to 2.1.0, so projects
+that also depend on 2.x (directly or through other crates) resolve a single
+copy instead of two. No API or behaviour changes.
+
+### Changed
+
+- **`box-image-pyramid` 0.4.2 → 2.1.0.** The 2.x line changes only
+  documentation relative to 0.4.2: the downsampling code, the `ImageView`,
+  `PyramidBuffers`, `PyramidParams` and `build_pyramid` signatures, and the
+  feature names (`rayon`, `par_pyramid`, `tracing`) are the same, so
+  `PyramidWorkspace`, `pyramid_level_owned` and their output are unchanged.
+- **MSRV 1.88 → 1.91.** `box-image-pyramid` 2.1.0 declares `rust-version = "1.91"`
+  (0.4.2 declared none), so radsym's `rust-version`, the README badge and the CI
+  MSRV job move to 1.91. With Cargo's MSRV-aware resolver, projects pinned to an
+  older toolchain keep resolving radsym 0.4.3.
+
 ## [0.4.3] - 2026-10-04
 
 Republish of 0.4.2 for crates.io. The `v0.4.2` tag published the npm and PyPI
@@ -498,7 +516,8 @@ Breaking for the `radsym` crate and both binding packages.
 - Zero unsafe code; zero clippy warnings; 138 unit and integration tests.
 - mdBook documentation with full mathematical derivations.
 
-[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.0...v0.4.1
