@@ -297,6 +297,183 @@ pub fn rsd_response_fused(
     ))
 }
 
+/// One radius band of a multi-band fused RSD pass ([`rsd_response_fused_bands`]).
+///
+/// A band is what one [`RsdConfig`] passed to [`rsd_response_fused`] would
+/// describe, minus the gradient threshold and polarity, which all bands of a
+/// pass share.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct RsdBand {
+    /// Radii to vote at, in pixels: non-empty, strictly increasing, all > 0.
+    /// An inclusive range `lo..=hi` is `(lo..=hi).collect()`.
+    pub radii: Vec<u32>,
+    /// Standard deviation of the band's Gaussian smoothing relative to its
+    /// median radius, as [`RsdConfig::smoothing_factor`].
+    pub smoothing_factor: Scalar,
+}
+
+impl RsdBand {
+    /// A band voting at `radii` (strictly increasing) and smoothed with
+    /// `sigma = smoothing_factor * median(radii)`.
+    pub fn new(radii: Vec<u32>, smoothing_factor: Scalar) -> Self {
+        Self {
+            radii,
+            smoothing_factor,
+        }
+    }
+}
+
+/// Configuration of a multi-band fused RSD pass ([`rsd_response_fused_bands`]).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct RsdBandsConfig {
+    /// The bands; one response map is returned per band, in this order. Bands
+    /// may overlap, nest or repeat.
+    pub bands: Vec<RsdBand>,
+    /// Minimum gradient magnitude to participate in voting (all bands).
+    pub gradient_threshold: Scalar,
+    /// Which polarity to detect (all bands).
+    pub polarity: Polarity,
+    /// Soft cap, in bytes, on the scratch accumulators of the radius
+    /// segments (one `f32` image each), on top of the returned maps (one
+    /// image per band) and, with `rayon`, a list of the voting pixels (20
+    /// bytes each). Past it the segments are voted in groups, each group one
+    /// more read of the gradient; at least one segment is always in flight.
+    /// The output does not depend on it. Default:
+    /// [`Self::DEFAULT_SCRATCH_BUDGET_BYTES`].
+    pub scratch_budget_bytes: usize,
+}
+
+impl RsdBandsConfig {
+    /// Default [`Self::scratch_budget_bytes`]: 256 MiB, e.g. ~170 segment
+    /// accumulators at 720×540 or 5 at 4000×3000.
+    pub const DEFAULT_SCRATCH_BUDGET_BYTES: usize = 256 << 20;
+
+    /// A configuration with the default scratch budget.
+    pub fn new(bands: Vec<RsdBand>, gradient_threshold: Scalar, polarity: Polarity) -> Self {
+        Self {
+            bands,
+            gradient_threshold,
+            polarity,
+            scratch_budget_bytes: Self::DEFAULT_SCRATCH_BUDGET_BYTES,
+        }
+    }
+
+    /// Validate configuration parameters.
+    pub fn validate(&self) -> Result<()> {
+        use crate::core::error::RadSymError;
+        if self.bands.is_empty() {
+            return Err(RadSymError::InvalidConfig {
+                reason: "bands must be non-empty",
+            });
+        }
+        for band in &self.bands {
+            if band.radii.is_empty() {
+                return Err(RadSymError::InvalidConfig {
+                    reason: "every band's radii must be non-empty",
+                });
+            }
+            if band.radii[0] == 0 {
+                return Err(RadSymError::InvalidConfig {
+                    reason: "all radii must be > 0",
+                });
+            }
+            if band.radii.windows(2).any(|p| p[0] >= p[1]) {
+                return Err(RadSymError::InvalidConfig {
+                    reason: "every band's radii must be strictly increasing",
+                });
+            }
+            if band.smoothing_factor.is_nan() || band.smoothing_factor <= 0.0 {
+                return Err(RadSymError::InvalidConfig {
+                    reason: "smoothing_factor must be > 0",
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Fused RSD responses of several radius bands over one gradient, voting each
+/// distinct radius once.
+///
+/// Returns one [`ResponseMap`](super::extract::ResponseMap) per band, in band
+/// order; band `i` is, up to `f32` rounding, the response
+/// [`rsd_response_fused`] gives for `radii = bands[i].radii`,
+/// `smoothing_factor = bands[i].smoothing_factor` and the shared threshold and
+/// polarity. Where bands overlap — e.g. the tiers of a multi-scale or adaptive
+/// search — the shared radii are voted once instead of once per band.
+///
+/// # How
+///
+/// The union of the radii is cut at the band boundaries into segments (maximal
+/// runs of radii that belong to the same bands, at most 16 radii each). Every
+/// segment is voted into its own accumulator — one pass over the gradient for
+/// all of them, or with `rayon` one task per segment; band `i` is the sum of
+/// its segments' accumulators, in ascending radius order, then blurred with
+/// `sigma = smoothing_factor * median(radii)` like [`rsd_response_fused`].
+/// See [`RsdBandsConfig::scratch_budget_bytes`] for the memory bound.
+///
+/// # Relation to `rsd_response_fused`
+///
+/// The sums differ from one [`rsd_response_fused`] per band by `f32` rounding
+/// only (in practice ~1e-6 of the band's peak): `rsd_response_fused` adds a
+/// pixel's votes per source-row partition, this function per segment and then
+/// across segments.
+///
+/// The output does not depend on the scratch budget, on `rayon`, or on the
+/// thread count.
+///
+/// # Example
+///
+/// ```rust
+/// use radsym::{ImageView, Polarity, RsdBand, RsdBandsConfig, sobel_gradient};
+/// use radsym::propose::rsd::rsd_response_fused_bands;
+///
+/// let size = 64usize;
+/// let mut data = vec![0u8; size * size];
+/// for y in 0..size {
+///     for x in 0..size {
+///         let (dx, dy) = (x as f32 - 32.0, y as f32 - 32.0);
+///         if (dx * dx + dy * dy).sqrt() <= 10.0 { data[y * size + x] = 255; }
+///     }
+/// }
+/// let image = ImageView::from_slice(&data, size, size).unwrap();
+/// let grad = sobel_gradient(&image).unwrap();
+/// let config = RsdBandsConfig::new(
+///     vec![
+///         RsdBand::new((4..=12).collect(), 0.5),
+///         RsdBand::new((8..=20).collect(), 0.5),
+///     ],
+///     1.0,
+///     Polarity::Bright,
+/// );
+/// let responses = rsd_response_fused_bands(&grad, &config).unwrap();
+/// assert_eq!(responses.len(), 2);
+/// ```
+pub fn rsd_response_fused_bands(
+    gradient: &GradientField,
+    config: &RsdBandsConfig,
+) -> Result<Vec<super::extract::ResponseMap>> {
+    config.validate()?;
+    let bands: Vec<(&[u32], Scalar)> = config
+        .bands
+        .iter()
+        .map(|b| (b.radii.as_slice(), b.smoothing_factor))
+        .collect();
+    let maps = super::bands::fused_bands_pass(
+        gradient,
+        &bands,
+        config.gradient_threshold,
+        config.polarity,
+        config.scratch_budget_bytes,
+    )?;
+    Ok(maps
+        .into_iter()
+        .map(|m| super::extract::ResponseMap::new(m, super::seed::ProposalSource::Rsd))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

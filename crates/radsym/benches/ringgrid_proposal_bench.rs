@@ -13,9 +13,12 @@ use radsym::core::nms::{NmsConfig, non_maximum_suppression};
 #[cfg(feature = "image-io")]
 use radsym::propose::extract::{ResponseMap, extract_proposals};
 #[cfg(feature = "image-io")]
-use radsym::propose::rsd::{RsdConfig, rsd_response, rsd_response_single};
+use radsym::propose::rsd::{
+    RsdBand, RsdBandsConfig, RsdConfig, rsd_response, rsd_response_fused, rsd_response_fused_bands,
+    rsd_response_single,
+};
 #[cfg(feature = "image-io")]
-use radsym::{Polarity, load_grayscale};
+use radsym::{Polarity, load_grayscale, scharr_gradient};
 
 #[cfg(feature = "image-io")]
 struct BenchFixture {
@@ -152,8 +155,97 @@ fn bench_ringgrid_proposals(c: &mut Criterion) {
     group.finish();
 }
 
+/// The image the ringgrid-consumer benches run on: `RADSYM_BENCH_IMAGE` if set
+/// (e.g. another 720×540 ringgrid capture), else `testdata/ringgrid.png`.
 #[cfg(feature = "image-io")]
-criterion_group!(benches, bench_ringgrid_proposals);
+fn consumer_image_path() -> PathBuf {
+    std::env::var_os("RADSYM_BENCH_IMAGE")
+        .map(PathBuf::from)
+        .unwrap_or_else(ringgrid_path)
+}
+
+/// Radius ranges of the 16 proposal passes ringgrid's `detect_adaptive` runs on
+/// a 720×540 capture (scale probe + 15 tiers; ringgrid PR #147). 1052 radii in
+/// total, 141 distinct (2..=142).
+#[cfg(feature = "image-io")]
+const ADAPTIVE_BANDS: [(u32, u32); 16] = [
+    (2, 100),
+    (5, 24),
+    (4, 27),
+    (8, 64),
+    (2, 15),
+    (5, 38),
+    (11, 84),
+    (24, 142),
+    (4, 42),
+    (4, 51),
+    (4, 64),
+    (4, 77),
+    (3, 77),
+    (4, 90),
+    (5, 90),
+    (2, 142),
+];
+
+/// ringgrid's proposal gradient: Scharr, voting threshold 5 % of the peak
+/// magnitude, both polarities, smoothing factor 0.5.
+#[cfg(feature = "image-io")]
+fn consumer_config(
+    gradient: &radsym::core::gradient::GradientField,
+    lo: u32,
+    hi: u32,
+) -> RsdConfig {
+    let mut c = RsdConfig::default();
+    c.radii = (lo..=hi).collect();
+    c.gradient_threshold = 0.05 * gradient.max_magnitude();
+    c.polarity = Polarity::Both;
+    c.smoothing_factor = 0.5;
+    c
+}
+
+/// ringgrid's single-pass default (marker prior [14, 66] px → radii 4..=42)
+/// and its 16-pass adaptive set, one `rsd_response_fused` per band vs one
+/// `rsd_response_fused_bands` call. Run with `rayon` on and off, and with
+/// `RAYON_NUM_THREADS=1`, to compare the sequential and parallel paths.
+#[cfg(feature = "image-io")]
+fn bench_ringgrid_consumer(c: &mut Criterion) {
+    let image = load_grayscale(consumer_image_path()).unwrap();
+    let gradient = scharr_gradient(&image.view()).unwrap();
+    let single = consumer_config(&gradient, 4, 42);
+    let bands: Vec<RsdConfig> = ADAPTIVE_BANDS
+        .iter()
+        .map(|&(lo, hi)| consumer_config(&gradient, lo, hi))
+        .collect();
+    let shared = RsdBandsConfig::new(
+        bands
+            .iter()
+            .map(|cfg| RsdBand::new(cfg.radii.clone(), cfg.smoothing_factor))
+            .collect(),
+        single.gradient_threshold,
+        Polarity::Both,
+    );
+
+    let mut group = c.benchmark_group("ringgrid_consumer");
+    group.bench_function("fused_single_r4_42", |b| {
+        b.iter(|| rsd_response_fused(black_box(&gradient), black_box(&single)).unwrap())
+    });
+    group.sample_size(20);
+    group.bench_function("adaptive16_per_band_fused", |b| {
+        b.iter(|| {
+            bands
+                .iter()
+                .map(|cfg| rsd_response_fused(black_box(&gradient), cfg).unwrap())
+                .collect::<Vec<_>>()
+        })
+    });
+    group.bench_function("adaptive16_shared_bands", |b| {
+        b.iter(|| rsd_response_fused_bands(black_box(&gradient), black_box(&shared)).unwrap())
+    });
+    group.finish();
+}
+
+#[cfg(feature = "image-io")]
+criterion_group!(benches, bench_ringgrid_proposals, bench_ringgrid_consumer);
 #[cfg(feature = "image-io")]
 criterion_main!(benches);
 

@@ -7,6 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
+Proposal-voting performance release: several radius bands over one gradient
+can be voted in one call, and the fused voting passes run in parallel with
+`rayon` — deterministically, with the same output for any thread count and with
+`rayon` off. Additive API; `rsd_response_fused` / `frst_response_fused` change
+numerically by `f32` summation order (see *Changed*).
+
+### Added
+
+- **`rsd_response_fused_bands`** (+ `RsdBand`, `RsdBandsConfig`): fused RSD
+  responses of several radius bands that share a gradient, threshold and
+  polarity — e.g. the tiers of a multi-scale or adaptive search — voting each
+  distinct radius once. The union of the radii is cut at the band boundaries
+  into segments (at most 16 radii each); every segment is voted into its own
+  accumulator and each band is the sum of its segments, in ascending order,
+  blurred with its own `smoothing_factor × median(radii)`. One map per band,
+  equal to that band's `rsd_response_fused` up to `f32` rounding (≤ 1.7e-6 of
+  the band's peak on two 720×540 ring-grid captures; NMS proposal positions
+  identical in 31 of 32 band maps, the other moved one pixel between two
+  near-equal neighbours). `RsdBandsConfig::scratch_budget_bytes` (default
+  256 MiB) caps the segment accumulators; past it the segments are voted in
+  groups, with bit-identical output.
+- `fused_bands_diff` example: per-band comparison of the two paths on an image.
+
+### Changed
+
+- **The fused voting pass (`rsd_response_fused`, `frst_response_fused`) votes
+  fixed source-row partitions and sums them in partition order.** Partitions
+  are `max(32, ⌈(r_max + 1)/2⌉)` rows, a function of the radii only; each votes
+  into an accumulator covering just the rows it can reach. With `rayon` the
+  partitions run in parallel; without it (or on one thread) the same partitions
+  run in the same order, so the output is bit-identical across builds and
+  thread counts (golden-hash test at 1/4/5/12 threads, `rayon` on/off,
+  `unsafe-opt` on/off). Relative to 0.4.4 only the `f32` summation order
+  changes: ≤ 1.7e-6 of the peak response on the 720×540 captures, NMS proposal
+  sets unchanged on all 17 tested radius ranges.
+
+### Performance
+
+`ringgrid_proposal_bench` / `ringgrid_consumer`, a 720×540 ring-grid capture,
+Scharr gradient, threshold 5 % of the peak magnitude, both polarities,
+`unsafe-opt`; 12-core Apple Silicon, other load present (median of criterion
+runs; 0.4.4 and 0.5.0 interleaved):
+
+| | 0.4.4 | 0.5.0, no `rayon` | 0.5.0, `rayon` 1 thread | 0.5.0, `rayon` 12 threads |
+|---|---:|---:|---:|---:|
+| `rsd_response_fused`, radii 4..=42 | 11.6 ms | 12.0 ms | 11.9 ms | 3.3 ms |
+| 16 adaptive bands (1052 radii, 141 distinct), one `rsd_response_fused` each | 282 ms | 287 ms | 285 ms | 78 ms |
+| the same 16 bands, `rsd_response_fused_bands` | — | 74 ms | 74 ms | 14 ms |
+
+The source-row partitions cost the sequential fused pass ~3.5 % (11.27 →
+11.66 ms in a dedicated interleaved run) for the parallel speedup.
+
 ## [0.4.4] - 2026-12-04
 
 Dependency release: `box-image-pyramid` moves from 0.4.2 to 2.1.0, so projects
@@ -516,7 +570,8 @@ Breaking for the `radsym` crate and both binding packages.
 - Zero unsafe code; zero clippy warnings; 138 unit and integration tests.
 - mdBook documentation with full mathematical derivations.
 
-[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.1...v0.4.2

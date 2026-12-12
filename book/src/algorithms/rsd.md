@@ -115,6 +115,43 @@ let response_map = rsd_response(&gradient, &config)?;
 
 The single-pass fused variant is `rsd_response_fused`.
 
+### Several radius bands over one gradient
+
+Multi-scale and adaptive searches run the fused pass several times over the
+same gradient with overlapping radius ranges. `rsd_response_fused_bands` takes
+all the bands at once (`RsdBandsConfig`: the bands, each with its own radii and
+smoothing factor, plus the shared gradient threshold and polarity), cuts the
+union of their radii into segments at the band boundaries, votes every
+distinct radius once, and returns one response map per band — equal to the
+per-band `rsd_response_fused` up to `f32` rounding.
+
+```rust
+use radsym::{Polarity, RsdBand, RsdBandsConfig, rsd_response_fused_bands};
+
+let config = RsdBandsConfig::new(
+    vec![
+        RsdBand::new((4..=27).collect(), 0.5),
+        RsdBand::new((8..=64).collect(), 0.5),
+        RsdBand::new((2..=142).collect(), 0.5),
+    ],
+    gradient_threshold,
+    Polarity::Both,
+);
+let maps = rsd_response_fused_bands(&gradient, &config)?; // one per band
+```
+
+The segment accumulators cost one image each; `scratch_budget_bytes`
+(default 256 MiB) caps them, voting the segments in groups past it, without
+changing the output.
+
+### Parallelism and determinism
+
+With the `rayon` feature the fused pass votes fixed partitions of source rows
+in parallel and the multi-band pass votes its segments in parallel. The
+partitions depend on the largest radius only, never on the thread count, and
+are summed in a fixed order, so the output is bit-identical with `rayon` on or
+off and for any number of threads.
+
 ## Reference
 
 Barnes, N., Zelinsky, A., Fletcher, L.S. "Real-time radial symmetry for speed
