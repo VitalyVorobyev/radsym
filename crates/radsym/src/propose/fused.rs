@@ -296,9 +296,10 @@ impl<'a> Voter<'a> {
     /// zeroed). Each plane is one raster pass of its own radii, so the result
     /// does not depend on whether planes are voted together or apart.
     pub(crate) fn vote_planes(&self, planes: Planes<'_>, out: &mut [Scalar]) {
-        let (w, h) = (self.w, self.h);
+        let h = self.h;
         #[cfg(feature = "rayon")]
         if planes.count() > 1 && rayon::current_num_threads() > 1 {
+            let w = self.w;
             planes.check();
             assert_eq!(out.len(), planes.count() * w * h);
             let sources = self.sources();
