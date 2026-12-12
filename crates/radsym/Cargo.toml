@@ -102,3 +102,7 @@ required-features = ["image-io", "serde"]
 [[example]]
 name = "gen_demo_samples"
 required-features = ["image-io"]
+
+[[example]]
+name = "fused_bands_diff"
+required-features = ["image-io"]

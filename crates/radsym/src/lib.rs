@@ -63,7 +63,8 @@
 //!
 //! ## Feature flags
 //!
-//! - `rayon` — parallel execution for multi-radius proposals
+//! - `rayon` — parallel proposal voting (multi-radius, fused, multi-band);
+//!   the fused and multi-band outputs are bit-identical to the sequential build
 //! - `image-io` — load images via the `image` crate
 //! - `tracing` — structured logging
 //! - `affine` — experimental affine-aware extensions (GFRS)
@@ -116,7 +117,9 @@ pub use crate::propose::homography::{
     rerank_proposals_homography,
 };
 pub use crate::propose::remap::{remap_proposal_to_image, remap_proposals_to_image};
-pub use crate::propose::rsd::{RsdConfig, rsd_response, rsd_response_fused};
+pub use crate::propose::rsd::{
+    RsdBand, RsdBandsConfig, RsdConfig, rsd_response, rsd_response_fused, rsd_response_fused_bands,
+};
 pub use crate::propose::seed::{Proposal, ProposalSource, SeedPoint};
 
 // Support scoring

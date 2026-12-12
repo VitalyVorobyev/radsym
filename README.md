@@ -32,7 +32,7 @@ Add to `Cargo.toml`:
 
 ```toml
 [dependencies]
-radsym = "0.4"
+radsym = "0.5"
 ```
 
 Detect circles in an image with the one-call pipeline:
@@ -133,7 +133,7 @@ All features are opt-in. The default build has zero optional dependencies.
 
 | Feature | What it enables |
 |---------|----------------|
-| `rayon` | Parallel multi-radius proposal computation |
+| `rayon` | Parallel proposal voting (multi-radius, fused and multi-band); output identical to the sequential build |
 | `image-io` | PNG/JPEG image loading via the `image` crate |
 | `tracing` | Structured logging |
 | `affine` | Experimental affine-aware extensions (GFRS) |

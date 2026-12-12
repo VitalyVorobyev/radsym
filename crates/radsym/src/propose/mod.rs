@@ -15,6 +15,7 @@
 //! 2. Compute response map: [`frst::frst_response`] or [`rsd::rsd_response`]
 //! 3. Extract proposals: [`extract::extract_proposals`]
 
+pub(crate) mod bands;
 pub mod extract;
 pub mod frst;
 pub(crate) mod fused;
