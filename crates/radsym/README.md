@@ -54,7 +54,7 @@ for det in &detections {
 
 `detect_circles` returns `Vec<CircleDetection>` sorted by descending support
 score. Use `detect_circles_with_diagnostics` to also receive a
-`CircleDetectionDiagnostics` with the response map, raw proposals, rejected
+`DetectionDiagnostics` with the response map, raw proposals, rejected
 candidates, and per-detection `SupportScoreBreakdown`.
 
 For per-stage control, the propose-refine-score stages remain available as
@@ -96,8 +96,7 @@ Most config and result structs are `#[non_exhaustive]`: construct them via
   targets. Raise `gradient_threshold` to reject them by contrast.
 - **Partly visible circles score low**, about the visible fraction. Lower
   `min_score` (default 0.5) to keep them.
-- **Tilted circles are ellipses.** `detect_circles` scores strongly tilted ones low
-  or misses them; use `refine_ellipse` from a proposal.
+- **Tilted circles are ellipses.** Use `detect_ellipses` for them.
 - **`gradient_threshold` is in input units**, so it depends on bit depth.
 - **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the
   simplest way to speed up detection.

@@ -5,22 +5,19 @@ decisions are in [`decisions/`](decisions/), and algorithms are described in the
 [book](../book/src/SUMMARY.md). An item is done when its acceptance test is in the
 test suite.
 
-## 1. Metrology accuracy
-
-1. One-call `detect_ellipses`.
-
-## 2. Throughput
+## 1. Throughput
 
 1. Parallel, allocation-free scoring and refinement. They take 42 of the 56 ms of
    the ring-grid row on the performance page.
 2. Reusable-buffer detector for video and line-scan input.
 
-## 3. Reach
+## 2. Reach
 
-1. Python: `.pyi` stubs with `py.typed`, and the diagnostics channel.
-2. Search over an unknown radius range through the pyramid.
-3. Property tests for determinism and translation invariance.
-4. Boolean region masks in addition to the rectangular ROI.
+1. Browser: `detect_ellipses` and uncertainties.
+2. Python: `.pyi` stubs with `py.typed`, and the diagnostics channel.
+3. Search over an unknown radius range through the pyramid.
+4. Property tests for determinism and translation invariance.
+5. Boolean region masks in addition to the rectangular ROI.
 
 ## Not planned
 

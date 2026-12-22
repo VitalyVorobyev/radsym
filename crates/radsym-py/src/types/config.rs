@@ -261,7 +261,7 @@ impl PyCircleRefineConfig {
 ///     normal_search_half_width: Half-width of the normal search window. Default: 6.0.
 ///     min_inlier_coverage: Minimum inlier sector coverage. Default: 0.6.
 ///     max_center_shift_fraction: Maximum center shift from the seed as a radius fraction. Default: 0.4.
-///     max_axis_ratio: Maximum allowed ellipse axis ratio. Default: 1.8.
+///     max_axis_ratio: Maximum allowed ellipse axis ratio. Default: 2.5.
 ///     patch_radius: Half-size of the patch that stabilizes the seed center. Default: 12.
 #[pyclass(name = "EllipseRefineConfig", skip_from_py_object)]
 #[derive(Clone)]
@@ -282,7 +282,7 @@ impl PyEllipseRefineConfig {
         normal_search_half_width=6.0,
         min_inlier_coverage=0.6,
         max_center_shift_fraction=0.4,
-        max_axis_ratio=1.8,
+        max_axis_ratio=2.5,
         patch_radius=12
     ))]
     fn new(

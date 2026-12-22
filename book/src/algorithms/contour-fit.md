@@ -13,7 +13,7 @@ At each contour point the gradient component $s$ along the normal is sampled at
 $-1$, $0$ and $1$ px, about one point per pixel of circumference. The slope
 $(s_1 - s_{-1}) / 2$ says how far the edge is off. A Gauss-Newton step combines the
 slopes of all points into an update of the shape parameters, weighting each point
-by its edge strength. It repeats until no point moves by more than 0.001 px.
+by its edge strength. It repeats until no point moves by more than 0.003 px.
 
 **Blur correction.** Blur moves the steepest point of a curved edge towards the
 center of curvature by $\sigma^2 \kappa / 2$, for an edge of width $\sigma$ and

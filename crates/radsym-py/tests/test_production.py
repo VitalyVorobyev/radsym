@@ -155,3 +155,21 @@ def test_uncertainty_grows_with_noise():
         sigmas.append(uncertainty.center_sigma)
     # 7.5 times the noise; pixelation adds to the smaller sigma.
     assert 3 < sigmas[1] / sigmas[0] < 7.5
+
+
+def test_detect_ellipses_finds_a_tilted_circle():
+    y, x = np.mgrid[:120, :120]
+    dx, dy = x - 61.3, y - 57.8
+    cos, sin = np.cos(0.6), np.sin(0.6)
+    distance = np.hypot((dx * cos + dy * sin) / 24, (dy * cos - dx * sin) / 14)
+    image = np.where(distance <= 1, 180, 50).astype(np.uint8)
+    config = radsym.DetectCirclesConfig(radii=list(range(12, 25)), polarity="bright")
+    (found,) = radsym.detect_ellipses(image, config)
+    ellipse = found.hypothesis
+    assert np.hypot(ellipse.center[0] - 61.3, ellipse.center[1] - 57.8) < 0.1
+    assert abs(ellipse.semi_major - 24) < 0.2 and abs(ellipse.semi_minor - 14) < 0.2
+    assert abs(ellipse.angle - 0.6) < 0.02
+    assert found.score > 0.9 and found.uncertainty.radius_sigma < 0.1
+    # The axis ratio is 1.7.
+    limited = radsym.EllipseRefineConfig(max_axis_ratio=1.4)
+    assert radsym.detect_ellipses(image, config, limited) == []

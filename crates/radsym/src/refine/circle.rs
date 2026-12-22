@@ -253,13 +253,18 @@ pub(crate) fn refine_circle_with_polarity(
         center = new_center;
         radius = new_radius;
         if residual < config.convergence_tol && radius_shift < config.convergence_tol {
-            let fitted = fit_circle_contour(gradient, &Circle::new(center, radius));
+            let Some((circle, uncertainty)) =
+                fit_circle_contour(gradient, &Circle::new(center, radius))
+            else {
+                let status = RefinementStatus::Degenerate;
+                return stopped(center, radius, status, residual, iter + 1);
+            };
             return Ok(RefinementResult {
-                hypothesis: fitted.map_or(Circle::new(center, radius), |(circle, _)| circle),
+                hypothesis: circle,
                 status: RefinementStatus::Converged,
                 residual,
                 iterations: iter + 1,
-                uncertainty: fitted.map(|(_, uncertainty)| uncertainty),
+                uncertainty: Some(uncertainty),
             });
         }
     }

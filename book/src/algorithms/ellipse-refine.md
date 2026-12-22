@@ -79,7 +79,7 @@ and $\theta = 0$), the refiner executes up to `max_iterations` rounds:
 3. **Guard constraints.** After each update the candidate ellipse is checked:
    - Semi-minor axis must be at least $0.55 \times r_{\text{seed}}$.
    - Semi-major axis must be at most $1.6 \times r_{\text{seed}}$.
-   - Axis ratio $a/b$ must not exceed `max_axis_ratio` (default 1.8).
+   - Axis ratio $a/b$ must not exceed `max_axis_ratio` (default 2.5).
    - Center shift from the original seed must be within
      `max_center_shift_fraction` $\times\, r_{\text{seed}}$ (default 0.4).
    - The ellipse must remain within image bounds.
@@ -115,7 +115,7 @@ pub struct EllipseRefineConfig {
     pub max_iterations: usize,           // 5
     pub convergence_tol: f32,            // 0.1
     pub max_center_shift_fraction: f32,  // 0.4
-    pub max_axis_ratio: f32,             // 1.8
+    pub max_axis_ratio: f32,             // 2.5
     pub advanced: EllipseRefineAdvanced,
 }
 

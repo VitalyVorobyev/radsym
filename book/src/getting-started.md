@@ -69,7 +69,7 @@ struct is `#[non_exhaustive]`; build it through `for_radii` (or
 
 To inspect the response map, raw proposals, rejected candidates, and
 per-detection score breakdowns, call `detect_circles_with_diagnostics`, which
-returns the same `Vec<CircleDetection>` plus a `CircleDetectionDiagnostics`.
+returns the same `Vec<CircleDetection>` plus a `DetectionDiagnostics`.
 
 ## Quick Start: the Composable Pipeline
 

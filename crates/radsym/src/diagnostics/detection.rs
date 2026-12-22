@@ -53,7 +53,7 @@ pub struct RejectedProposal {
 /// for debugging, parameter tuning, and visualization, and its shape may evolve.
 #[derive(Debug)]
 #[non_exhaustive]
-pub struct CircleDetectionDiagnostics {
+pub struct DetectionDiagnostics {
     /// The response map that proposals were extracted from.
     pub response: ResponseMap,
     /// Every center proposal extracted from the response map, before scoring.

@@ -22,6 +22,7 @@ use crate::core::error::Result;
 use crate::core::geometry::Ellipse;
 use crate::core::gradient::GradientField;
 use crate::core::image_view::ImageView;
+use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 
 use super::contour::fit_contour;
@@ -58,6 +59,7 @@ struct HypothesisFit {
 /// Configuration for iterative ellipse refinement.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[non_exhaustive]
 pub struct EllipseRefineConfig {
     /// Maximum refinement iterations.
@@ -81,6 +83,7 @@ pub struct EllipseRefineConfig {
 /// rather than algorithm internals.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
 #[non_exhaustive]
 pub struct EllipseRefineAdvanced {
     /// Radial center config for bounded seed stabilization.
@@ -169,7 +172,7 @@ impl Default for EllipseRefineConfig {
             max_iterations: 5,
             convergence_tol: 0.1,
             max_center_shift_fraction: 0.4,
-            max_axis_ratio: 1.8,
+            max_axis_ratio: 2.5,
             advanced: EllipseRefineAdvanced::default(),
         }
     }
@@ -211,6 +214,7 @@ fn collect_radial_candidates(
     center: PixelCoord,
     seed_radius: Scalar,
     config: &EllipseRefineConfig,
+    expected_sign: Scalar,
 ) -> Vec<Vec<EdgeObservation>> {
     let ray_count = config.advanced.ray_count;
     let start = config.advanced.radial_search_inner * seed_radius;
@@ -234,7 +238,7 @@ fn collect_radial_candidates(
             sector,
             seed_radius,
             sigma,
-            0.0,
+            expected_sign,
             DEFAULT_MAX_EDGE_CANDIDATES,
             DEFAULT_PEAK_MIN_SEPARATION_PX,
             |point, score, offset, signed_projection, sector| {
@@ -435,6 +439,16 @@ pub fn refine_ellipse(
     initial: &Ellipse,
     config: &EllipseRefineConfig,
 ) -> Result<RefinementResult<Ellipse>> {
+    refine_ellipse_with_polarity(gradient, initial, Polarity::Both, config)
+}
+
+/// [`refine_ellipse`] on edges of one polarity only.
+pub(crate) fn refine_ellipse_with_polarity(
+    gradient: &GradientField,
+    initial: &Ellipse,
+    polarity: Polarity,
+    config: &EllipseRefineConfig,
+) -> Result<RefinementResult<Ellipse>> {
     config.validate()?;
     let seed_radius = initial.mean_radius().max(1.0);
     let seed_center = initial.center;
@@ -454,8 +468,20 @@ pub fn refine_ellipse(
     };
 
     let initial_circle = Ellipse::new(stabilized_center, seed_radius, seed_radius, 0.0);
-    let radial_candidates =
-        collect_radial_candidates(gx_view, gy_view, stabilized_center, seed_radius, config);
+    // The gradient points out of a dark target and into a bright one.
+    let required_sign = match polarity {
+        Polarity::Bright => -1.0,
+        Polarity::Dark => 1.0,
+        Polarity::Both => 0.0,
+    };
+    let radial_candidates = collect_radial_candidates(
+        gx_view,
+        gy_view,
+        stabilized_center,
+        seed_radius,
+        config,
+        required_sign,
+    );
     let radial_count: usize = radial_candidates.iter().map(Vec::len).sum();
     if radial_count < min_count {
         return Ok(RefinementResult {
@@ -484,11 +510,15 @@ pub fn refine_ellipse(
             uncertainty: None,
         });
     };
-    let expected_sign = infer_expected_sign(
-        &fit.observations,
-        observation_score,
-        observation_signed_projection,
-    );
+    let expected_sign = if required_sign != 0.0 {
+        required_sign
+    } else {
+        infer_expected_sign(
+            &fit.observations,
+            observation_score,
+            observation_signed_projection,
+        )
+    };
 
     if !guard_ellipse(
         &fit.fit.ellipse,
@@ -519,8 +549,13 @@ pub fn refine_ellipse(
             collect_normal_candidates(gx_view, gy_view, &fit.fit.ellipse, config, expected_sign);
         let mut observations = select_observations_by_ellipse(&normal_candidates, &fit.fit.ellipse);
         if observations.len() < min_count && expected_sign.abs() > 0.5 {
-            normal_candidates =
-                collect_normal_candidates(gx_view, gy_view, &fit.fit.ellipse, config, 0.0);
+            normal_candidates = collect_normal_candidates(
+                gx_view,
+                gy_view,
+                &fit.fit.ellipse,
+                config,
+                required_sign,
+            );
             observations = select_observations_by_ellipse(&normal_candidates, &fit.fit.ellipse);
         }
         if observations.len() < min_count {
@@ -600,14 +635,23 @@ pub fn refine_ellipse(
         status = RefinementStatus::Degenerate;
     }
 
+    // A contour that is not on an edge, or that had to stop at a limit of the
+    // configuration, is not a result.
     let mut ellipse = fit.fit.ellipse;
     let mut uncertainty = None;
-    if status != RefinementStatus::Degenerate
-        && let Some((fitted, sigma)) = fit_ellipse_contour(gradient, &ellipse)
-        && guard_ellipse(&fitted, seed_center, seed_radius, config, width, height)
-    {
-        ellipse = fitted;
-        uncertainty = Some(sigma);
+    if status != RefinementStatus::Degenerate {
+        match fit_ellipse_contour(gradient, &ellipse) {
+            None => status = RefinementStatus::Degenerate,
+            Some((fitted, _))
+                if !guard_ellipse(&fitted, seed_center, seed_radius, config, width, height) =>
+            {
+                status = RefinementStatus::OutOfBounds;
+            }
+            Some((fitted, sigma)) => {
+                ellipse = fitted;
+                uncertainty = Some(sigma);
+            }
+        }
     }
 
     Ok(RefinementResult {

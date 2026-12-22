@@ -25,12 +25,15 @@ type Direction = [f64; 2];
 
 /// Step of `t` for derivatives along the contour.
 const DT: f64 = 1e-3;
-/// Newton steps; two or three suffice from a start within a pixel.
-const MAX_STEPS: usize = 10;
+/// Newton steps. Sharp edges take three or four, very blurred ones more.
+const MAX_STEPS: usize = 30;
 /// Stop when no contour point moves farther than this (pixels).
-const TOLERANCE: f64 = 1e-3;
-/// A fit that moves a contour point farther than this has left its edge.
-const MAX_DISPLACEMENT: f64 = 2.0;
+const TOLERANCE: f64 = 3e-3;
+/// A fit whose last step was larger than this has not settled (pixels).
+const MAX_LAST_STEP: f64 = 0.05;
+/// A fit that moves a contour point farther than this many edge widths (sigmas,
+/// at least a pixel each) has left its edge.
+const MAX_DISPLACEMENT: f64 = 3.0;
 /// Edge widths beyond this are not a blurred step edge (pixels squared).
 const MAX_EDGE_VARIANCE: f64 = 16.0;
 
@@ -74,6 +77,9 @@ pub(super) fn fit_contour<const N: usize>(
     let directions = contour_directions(&start, &point)?;
     let mut params = start;
     let mut sign = 0.0;
+    let mut moved = f64::INFINITY;
+    let mut previous = SVector::zeros();
+    let mut gain = 1.0;
     for _ in 0..MAX_STEPS {
         let samples = sample_contour(gradient, &directions, &params, &scale, &point)?;
         let mean = mean_profile(&samples);
@@ -82,7 +88,17 @@ pub(super) fn fit_contour<const N: usize>(
         }
         let (normal, slope) = normal_equations(&samples, &mean, sign)?;
         let mut step = normal.cholesky()?.solve(&slope);
-        let moved = largest_displacement(&samples, &step);
+        // Edges off the contour are flatter than assumed, which makes steps too
+        // short. Consecutive steps in one direction reveal that.
+        let along: f64 = step.dot(&previous);
+        gain = if along > 0.5 * step.norm() * previous.norm() {
+            f64::min(1.5 * gain, 4.0)
+        } else {
+            1.0
+        };
+        previous = step;
+        step *= gain;
+        moved = largest_displacement(&samples, &step);
         if !moved.is_finite() {
             return None;
         }
@@ -91,12 +107,16 @@ pub(super) fn fit_contour<const N: usize>(
             step /= moved;
         }
         params += step;
-        if largest_displacement(&samples, &(params - start)) > MAX_DISPLACEMENT {
+        let width = edge_variance(&mean, sign)?.sqrt().max(1.0);
+        if largest_displacement(&samples, &(params - start)) > MAX_DISPLACEMENT * width {
             return None;
         }
         if moved < TOLERANCE {
             break;
         }
+    }
+    if moved > MAX_LAST_STEP {
+        return None;
     }
 
     let samples = sample_contour(gradient, &directions, &params, &scale, &point)?;

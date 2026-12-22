@@ -142,8 +142,9 @@ pub use crate::refine::result::{RefinementResult, RefinementStatus, Uncertainty}
 
 // Pipeline
 pub use crate::pipeline::{
-    CircleDetection, DetectCirclesAdvanced, DetectCirclesConfig, Detection, Proposer,
-    detect_circles, detect_circles_with_diagnostics,
+    CircleDetection, DetectCirclesAdvanced, DetectCirclesConfig, DetectEllipsesConfig, Detection,
+    EllipseDetection, Proposer, detect_circles, detect_circles_with_diagnostics, detect_ellipses,
+    detect_ellipses_with_diagnostics,
 };
 
 // I/O (feature-gated)

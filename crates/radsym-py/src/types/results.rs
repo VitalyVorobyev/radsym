@@ -555,6 +555,71 @@ impl PyDetection {
     }
 }
 
+/// A detected ellipse from the one-call :func:`detect_ellipses` pipeline.
+///
+/// Attributes:
+///     hypothesis (Ellipse): Refined ellipse hypothesis.
+///     score (float): Headline support score (``total``) in ``[0, 1]``. The
+///         per-component breakdown (ringness, angular coverage, degeneracy) is
+///         available through the diagnostics channel, not the detection.
+///     status (str): Refinement convergence status.
+///     converged (bool): True if refinement converged.
+///     uncertainty (Uncertainty | None): Estimated error of the ellipse.
+#[pyclass(name = "EllipseDetection")]
+pub struct PyEllipseDetection {
+    pub inner: radsym::Detection<radsym::Ellipse>,
+}
+
+#[pymethods]
+impl PyEllipseDetection {
+    /// Uncertainty of the hypothesis; None if the final fit to the edge failed.
+    #[getter]
+    fn uncertainty(&self) -> Option<PyUncertainty> {
+        self.inner.uncertainty.map(|inner| PyUncertainty { inner })
+    }
+
+    /// Refined ellipse hypothesis.
+    #[getter]
+    fn hypothesis(&self) -> PyEllipse {
+        PyEllipse {
+            inner: self.inner.hypothesis,
+        }
+    }
+
+    /// Headline support score (``total``) from gradient evidence.
+    ///
+    /// The compact :class:`EllipseDetection` carries only the headline total. The
+    /// per-component breakdown is reached through the diagnostics channel.
+    #[getter]
+    fn score(&self) -> f32 {
+        self.inner.score.total
+    }
+
+    /// Convergence status string.
+    #[getter]
+    fn status(&self) -> &'static str {
+        status_to_str(&self.inner.status)
+    }
+
+    /// True if refinement converged.
+    #[getter]
+    fn converged(&self) -> bool {
+        matches!(self.inner.status, radsym::RefinementStatus::Converged)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "EllipseDetection(center=({:.1}, {:.1}), axes=({:.1}, {:.1}), score={:.3}, status='{}')",
+            self.inner.hypothesis.center.x,
+            self.inner.hypothesis.center.y,
+            self.inner.hypothesis.semi_major,
+            self.inner.hypothesis.semi_minor,
+            self.inner.score.total,
+            status_to_str(&self.inner.status),
+        )
+    }
+}
+
 use pyo3::prelude::*;
 
 use crate::convert::status_to_str;

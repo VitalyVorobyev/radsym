@@ -8,8 +8,8 @@
 use radsym::{
     Circle, CircleRefineConfig, DetectCirclesConfig, Ellipse, EllipseRefineConfig, FrstConfig,
     Homography, HomographyEllipseRefineConfig, HomographyRerankConfig, ImageView, NmsConfig,
-    PixelCoord, Polarity, Proposer, RefinementStatus, detect_circles, extract_proposals,
-    frst_response, refine_circle, refine_ellipse, refine_ellipse_homography,
+    PixelCoord, Polarity, Proposer, RefinementStatus, detect_circles, detect_ellipses,
+    extract_proposals, frst_response, refine_circle, refine_ellipse, refine_ellipse_homography,
     rerank_proposals_homography, sobel_gradient,
 };
 
@@ -290,8 +290,12 @@ fn ringgrid_circles_are_refined() {
             radius.push((hit.hypothesis.radius - true_radius).abs());
         }
         let (raw, refined, radius) = (median(raw), median(refined), median(radius));
+        println!(
+            "{label}: center {refined:.3}, radius {radius:.3}, {} found",
+            found.len()
+        );
         assert!(
-            refined < 0.45 && refined < raw && radius < 0.2,
+            refined < 0.3 && refined < raw && radius < 0.2,
             "{label}: median error raw {raw} refined {refined} radius {radius}"
         );
     }
@@ -480,5 +484,40 @@ fn uncertainty_predicts_the_error() {
             ratios.iter().all(|r| (0.65..1.6).contains(r)),
             "noise {noise}, radius {r}: {ratios:?}"
         );
+    }
+}
+
+/// Circles seen at an angle are found, exactly once and accurately, up to the
+/// configured axis ratio. Beyond it they are rejected, not misreported.
+#[test]
+fn tilted_circles_are_detected_as_ellipses() {
+    let size = 140;
+    for ratio in [1.0f32, 0.8, 0.6, 0.45, 0.35] {
+        for seed in 1..=15 {
+            let mut rng = Noise::new(seed);
+            (0..16).for_each(|_| {
+                rng.uniform();
+            });
+            let a = 16.0 + 10.0 * rng.uniform();
+            let center = PixelCoord::new(70.0 + rng.uniform(), 70.0 + rng.uniform());
+            let truth = Ellipse::new(center, a, ratio * a, 3.0 * rng.uniform());
+            let data = Scene::new(size, size)
+                .ellipse(&truth, 140.0)
+                .blur(0.7)
+                .render(4.0, seed);
+            let image = ImageView::from_slice(&data, size, size).unwrap();
+            let search = DetectCirclesConfig::for_radii(10..=27).polarity(Polarity::Bright);
+            let found = detect_ellipses(&image, &search.into()).unwrap();
+            if ratio < 0.4 {
+                assert!(found.is_empty(), "ratio {ratio}, seed {seed}: {found:?}");
+                continue;
+            }
+            assert_eq!(found.len(), 1, "ratio {ratio}, seed {seed}: {found:?}");
+            let (center, axes) = ellipse_error(&found[0].hypothesis, &truth);
+            assert!(
+                center < 0.1 && axes < 0.15,
+                "ratio {ratio}, seed {seed}: center {center:.3}, axes {axes:.3}"
+            );
+        }
     }
 }

@@ -3,25 +3,26 @@
 //! Provides a single-call entry point for the common propose-refine-score
 //! workflow. Power users can still compose the individual stages manually.
 
+use crate::core::coords::PixelCoord;
 use crate::core::error::Result;
-use crate::core::geometry::{Circle, Rect};
-use crate::core::gradient::{GradientOperator, SourcePixel, compute_gradient};
+use crate::core::geometry::{Circle, Ellipse, Rect};
+use crate::core::gradient::{GradientField, GradientOperator, SourcePixel, compute_gradient};
 use crate::core::image_view::ImageView;
 use crate::core::nms::NmsConfig;
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
-use crate::diagnostics::detection::{
-    CircleDetectionDiagnostics, RejectedProposal, RejectionReason,
-};
+use crate::diagnostics::detection::{DetectionDiagnostics, RejectedProposal, RejectionReason};
 use crate::propose::extract::extract_proposals;
 use crate::propose::frst::{FrstConfig, FrstTuning, frst_response, frst_response_fused};
 use crate::propose::rsd::{RsdConfig, rsd_response, rsd_response_fused};
 use crate::propose::seed::Proposal;
 use crate::refine::circle::{CircleRefineConfig, refine_circle_with_polarity};
-use crate::refine::result::{RefinementStatus, Uncertainty};
+use crate::refine::ellipse::{EllipseRefineConfig, refine_ellipse_with_polarity};
+use crate::refine::result::{RefinementResult, RefinementStatus, Uncertainty};
 use crate::support::radial_profile::peak_radius;
 use crate::support::score::{
     ScoringConfig, SupportScore, SupportScoreBreakdown, score_circle_with_polarity,
+    score_ellipse_with_polarity,
 };
 
 /// Voting algorithm that [`detect_circles`] uses to propose centers.
@@ -126,6 +127,9 @@ pub struct DetectCirclesAdvanced {
 /// Default of [`DetectCirclesConfig::min_score`]: above what refined proposals
 /// score in pure noise (`noise_gives_no_detections` in `tests/accuracy.rs`).
 const DEFAULT_MIN_SCORE: Scalar = 0.5;
+
+/// Further attempts of [`detect_ellipses`] to refine a proposal.
+const ELLIPSE_RESTARTS: usize = 2;
 
 impl DetectCirclesConfig {
     /// Validate this configuration and those of all stages.
@@ -265,10 +269,43 @@ pub struct Detection<T> {
 
 /// The concrete result type produced by [`detect_circles`].
 ///
-/// This is an alias for [`Detection<Circle>`](Detection). The `Detection<T>`
-/// struct is generic to leave room for future hypothesis types, but today
-/// `Detection<Circle>` is the only instantiation produced by this crate.
+/// An alias for [`Detection<Circle>`](Detection).
 pub type CircleDetection = Detection<Circle>;
+
+/// The concrete result type produced by [`detect_ellipses`].
+///
+/// An alias for [`Detection<Ellipse>`](Detection).
+pub type EllipseDetection = Detection<Ellipse>;
+
+/// Configuration for [`detect_ellipses`].
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
+pub struct DetectEllipsesConfig {
+    /// How to find and accept candidates. `radii` and `radius_hint` are mean radii
+    /// of the ellipses; `advanced.refinement` is not used.
+    pub search: DetectCirclesConfig,
+    /// Ellipse refinement, including the largest accepted axis ratio.
+    pub refinement: EllipseRefineConfig,
+}
+
+impl DetectEllipsesConfig {
+    /// Validate this configuration.
+    pub fn validate(&self) -> Result<()> {
+        self.search.validate()?;
+        self.refinement.validate()
+    }
+}
+
+impl From<DetectCirclesConfig> for DetectEllipsesConfig {
+    fn from(search: DetectCirclesConfig) -> Self {
+        Self {
+            search,
+            refinement: EllipseRefineConfig::default(),
+        }
+    }
+}
 
 /// Detect circles in a grayscale image using the full propose-refine-score pipeline.
 ///
@@ -312,13 +349,13 @@ pub fn detect_circles<P: SourcePixel>(
     image: &ImageView<'_, P>,
     config: &DetectCirclesConfig,
 ) -> Result<Vec<CircleDetection>> {
-    run_detection(image, config).map(|(detections, _diagnostics)| detections)
+    detect_circles_with_diagnostics(image, config).map(|(detections, _)| detections)
 }
 
 /// Detect circles and also return diagnostic evidence about the run.
 ///
 /// This is the diagnostics-channel companion to [`detect_circles`]: it returns
-/// the same `Vec<CircleDetection>` result plus a [`CircleDetectionDiagnostics`]
+/// the same `Vec<CircleDetection>` result plus a [`DetectionDiagnostics`]
 /// carrying the response map, the raw proposals, the rejected candidates with
 /// their [`RejectionReason`], and a per-detection [`SupportScoreBreakdown`].
 /// Use [`detect_circles`] when only the result is needed.
@@ -352,23 +389,123 @@ pub fn detect_circles<P: SourcePixel>(
 pub fn detect_circles_with_diagnostics<P: SourcePixel>(
     image: &ImageView<'_, P>,
     config: &DetectCirclesConfig,
-) -> Result<(Vec<CircleDetection>, CircleDetectionDiagnostics)> {
-    run_detection(image, config)
+) -> Result<(Vec<CircleDetection>, DetectionDiagnostics)> {
+    config.validate()?;
+    run_detection(
+        image,
+        config,
+        |gradient, circle| {
+            let refinement = &config.advanced.refinement;
+            refine_circle_with_polarity(gradient, circle, config.polarity, refinement)
+        },
+        |gradient, circle| {
+            let scoring = &config.advanced.scoring;
+            score_circle_with_polarity(gradient, circle, config.polarity, scoring)
+        },
+    )
 }
 
-/// Shared implementation behind [`detect_circles`] and
-/// [`detect_circles_with_diagnostics`].
+/// Detect ellipses, such as circles seen at an angle.
 ///
-/// The full propose-refine-score pipeline always builds the diagnostic
-/// evidence; [`detect_circles`] simply discards it. The extra bookkeeping is
-/// negligible next to the gradient field and response map the pipeline
-/// allocates regardless.
-fn run_detection<P: SourcePixel>(
+/// The same pipeline as [`detect_circles`], but every proposal is refined and
+/// scored as an ellipse.
+///
+/// # Example
+///
+/// ```rust
+/// use radsym::{DetectCirclesConfig, ImageView, Polarity, detect_ellipses};
+///
+/// let size = 96;
+/// let data: Vec<u8> = (0..size * size)
+///     .map(|i| {
+///         let (x, y) = ((i % size) as f32 - 48.0, (i / size) as f32 - 48.0);
+///         if (x / 20.0).powi(2) + (y / 14.0).powi(2) <= 1.0 { 200 } else { 50 }
+///     })
+///     .collect();
+/// let image = ImageView::from_slice(&data, size, size).unwrap();
+///
+/// let search = DetectCirclesConfig::for_radii(14..=20).polarity(Polarity::Bright);
+/// let found = detect_ellipses(&image, &search.into()).unwrap();
+/// assert_eq!(found.len(), 1);
+/// assert!((found[0].hypothesis.semi_major - 20.0).abs() < 0.2);
+/// assert!((found[0].hypothesis.semi_minor - 14.0).abs() < 0.2);
+/// ```
+pub fn detect_ellipses<P: SourcePixel>(
+    image: &ImageView<'_, P>,
+    config: &DetectEllipsesConfig,
+) -> Result<Vec<EllipseDetection>> {
+    detect_ellipses_with_diagnostics(image, config).map(|(detections, _)| detections)
+}
+
+/// [`detect_ellipses`] with the evidence of the run; see
+/// [`detect_circles_with_diagnostics`].
+pub fn detect_ellipses_with_diagnostics<P: SourcePixel>(
+    image: &ImageView<'_, P>,
+    config: &DetectEllipsesConfig,
+) -> Result<(Vec<EllipseDetection>, DetectionDiagnostics)> {
+    config.validate()?;
+    let DetectEllipsesConfig { search, refinement } = config;
+    run_detection(
+        image,
+        search,
+        |gradient, circle| {
+            // The proposal's radius is often one of the axes rather than their mean.
+            // A failed attempt still ends closer to the target: start over there.
+            let refine = |start: Circle| {
+                refine_ellipse_with_polarity(gradient, &start.into(), search.polarity, refinement)
+            };
+            let mut result = refine(*circle)?;
+            for _ in 0..ELLIPSE_RESTARTS {
+                if result.uncertainty.is_some() {
+                    break;
+                }
+                result = refine(result.hypothesis.mean_circle())?;
+            }
+            Ok(result)
+        },
+        |gradient, ellipse| {
+            let scoring = &search.advanced.scoring;
+            score_ellipse_with_polarity(gradient, ellipse, search.polarity, scoring)
+        },
+    )
+}
+
+/// A shape the pipeline can detect.
+trait Shape: Copy + From<Circle> {
+    fn center_mut(&mut self) -> &mut PixelCoord;
+    /// The circle of the same center and mean radius.
+    fn mean_circle(&self) -> Circle;
+}
+
+impl Shape for Circle {
+    fn center_mut(&mut self) -> &mut PixelCoord {
+        &mut self.center
+    }
+    fn mean_circle(&self) -> Circle {
+        *self
+    }
+}
+
+impl Shape for Ellipse {
+    fn center_mut(&mut self) -> &mut PixelCoord {
+        &mut self.center
+    }
+    fn mean_circle(&self) -> Circle {
+        Circle::new(self.center, self.mean_radius())
+    }
+}
+
+/// The pipeline behind [`detect_circles`] and [`detect_ellipses`], which differ in
+/// how they refine and score a proposal. `config` must be valid.
+///
+/// The diagnostic evidence is always built; its cost is negligible next to the
+/// gradient field and the response map.
+fn run_detection<P: SourcePixel, T: Shape>(
     image: &ImageView<'_, P>,
     config: &DetectCirclesConfig,
-) -> Result<(Vec<CircleDetection>, CircleDetectionDiagnostics)> {
-    config.validate()?;
-
+    refine: impl Fn(&GradientField, &Circle) -> Result<RefinementResult<T>>,
+    score: impl Fn(&GradientField, &T) -> SupportScoreBreakdown,
+) -> Result<(Vec<Detection<T>>, DetectionDiagnostics)> {
     // Crop to the region of interest (the full frame when `roi` is None). The
     // returned view is a zero-copy, stride-preserving window, so the gradient
     // and every downstream stage operate only on the ROI.
@@ -421,30 +558,23 @@ fn run_detection<P: SourcePixel>(
             score,
         });
     };
-    let score = |circle: &Circle| {
-        score_circle_with_polarity(&gradient, circle, config.polarity, &config.advanced.scoring)
-    };
 
-    let mut candidates: Vec<(&Proposal, CircleDetection, SupportScoreBreakdown)> = Vec::new();
+    let mut candidates: Vec<(&Proposal, Detection<T>, SupportScoreBreakdown)> = Vec::new();
     for proposal in &proposals {
         // Use the proposal's own radius when available, else the global hint.
         let radius = proposal.scale_hint.unwrap_or(config.radius_hint);
         let circle = Circle::new(proposal.seed.position, radius);
-        let refined = refine_circle_with_polarity(
-            &gradient,
-            &circle,
-            config.polarity,
-            &config.advanced.refinement,
-        )?;
+        let refined = refine(&gradient, &circle)?;
         if matches!(
             refined.status,
             RefinementStatus::Degenerate | RefinementStatus::OutOfBounds
         ) {
-            reject(proposal, RejectionReason::RefinementFailed, score(&circle));
+            let breakdown = score(&gradient, &circle.into());
+            reject(proposal, RejectionReason::RefinementFailed, breakdown);
             continue;
         }
 
-        let breakdown = score(&refined.hypothesis);
+        let breakdown = score(&gradient, &refined.hypothesis);
         if breakdown.is_degenerate {
             reject(proposal, RejectionReason::Degenerate, breakdown);
         } else if breakdown.total < config.min_score {
@@ -464,11 +594,12 @@ fn run_detection<P: SourcePixel>(
     candidates.sort_by(|a, b| b.2.total.total_cmp(&a.2.total));
 
     // Several proposals can converge to one circle: keep the best.
-    let mut accepted: Vec<(CircleDetection, SupportScoreBreakdown)> = Vec::new();
+    let mut accepted: Vec<(Detection<T>, SupportScoreBreakdown)> = Vec::new();
     for (proposal, detection, breakdown) in candidates {
+        let circle = detection.hypothesis.mean_circle();
         if accepted
             .iter()
-            .any(|(kept, _)| same_circle(&kept.hypothesis, &detection.hypothesis))
+            .any(|(kept, _)| same_circle(&kept.hypothesis.mean_circle(), &circle))
         {
             reject(proposal, RejectionReason::Duplicate, breakdown);
         } else {
@@ -476,7 +607,7 @@ fn run_detection<P: SourcePixel>(
         }
     }
 
-    let (mut detections, score_breakdowns): (Vec<CircleDetection>, Vec<SupportScoreBreakdown>) =
+    let (mut detections, score_breakdowns): (Vec<Detection<T>>, Vec<SupportScoreBreakdown>) =
         accepted.into_iter().unzip();
 
     // Translate ROI-local detection centers back to full-frame coordinates.
@@ -485,12 +616,13 @@ fn run_detection<P: SourcePixel>(
     if roi.x != 0 || roi.y != 0 {
         let (dx, dy) = (roi.x as Scalar, roi.y as Scalar);
         for det in &mut detections {
-            det.hypothesis.center.x += dx;
-            det.hypothesis.center.y += dy;
+            let center = det.hypothesis.center_mut();
+            center.x += dx;
+            center.y += dy;
         }
     }
 
-    let diagnostics = CircleDetectionDiagnostics {
+    let diagnostics = DetectionDiagnostics {
         response,
         proposals,
         rejected,

@@ -74,7 +74,8 @@ score. Each `CircleDetection` carries the refined `Circle`, a `SupportScore`,
 and a `RefinementStatus`. Need the response map, raw proposals, rejected
 candidates, and per-detection score breakdowns? Call
 `detect_circles_with_diagnostics`, which returns the same result plus a
-`CircleDetectionDiagnostics`.
+`DetectionDiagnostics`. For circles seen at an angle, `detect_ellipses` takes the
+same config (`&config.into()`).
 
 ### Composable stages
 
@@ -146,8 +147,7 @@ All features are opt-in.
   targets. Raise `gradient_threshold` to reject them by contrast.
 - **Partly visible circles score low**, about the visible fraction. Lower
   `min_score` (default 0.5) to keep them.
-- **Tilted circles are ellipses.** `detect_circles` scores strongly tilted ones low
-  or misses them; use `refine_ellipse` from a proposal.
+- **Tilted circles are ellipses.** Use `detect_ellipses` for them.
 - **`gradient_threshold` is in input units**, so it depends on bit depth.
 - **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the
   simplest way to speed up detection.

@@ -6,7 +6,7 @@
            └─────────┘   └────────┘   └───────┘
 ```
 
-`detect_circles` runs all stages. Each stage is also a public pure function, so
+`detect_circles` and `detect_ellipses` run all stages. Each stage is also a public pure function, so
 you can skip, repeat or replace it.
 
 | Stage | Input | Output |
@@ -37,6 +37,9 @@ along rays and fits them.
 
 The result carries a `RefinementStatus`. `detect_circles` drops proposals that end
 as `Degenerate` (no circular edge) or `OutOfBounds` (drifted too far).
+
+`detect_ellipses` differs in this stage only: it refines, and then scores, ellipses.
+It finds circles tilted by up to about 65°.
 
 ## 3. Score
 

@@ -73,4 +73,7 @@ pub use crate::refine::ellipse::{EllipseRefineConfig, refine_ellipse};
 pub use crate::refine::result::{RefinementResult, RefinementStatus};
 
 // Pipeline
-pub use crate::pipeline::{CircleDetection, DetectCirclesConfig, Detection, detect_circles};
+pub use crate::pipeline::{
+    CircleDetection, DetectCirclesConfig, DetectEllipsesConfig, Detection, EllipseDetection,
+    detect_circles, detect_ellipses,
+};

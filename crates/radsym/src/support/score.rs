@@ -301,6 +301,16 @@ pub fn score_ellipse_support_detailed(
     ellipse: &Ellipse,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
+    score_ellipse_with_polarity(gradient, ellipse, Polarity::Both, config)
+}
+
+/// [`score_ellipse_support_detailed`] restricted to edges of one polarity.
+pub(crate) fn score_ellipse_with_polarity(
+    gradient: &GradientField,
+    ellipse: &Ellipse,
+    polarity: Polarity,
+    config: &ScoringConfig,
+) -> SupportScoreBreakdown {
     let (sin_a, cos_a) = ellipse.angle.sin_cos();
     let (a, b) = (ellipse.semi_major, ellipse.semi_minor);
     let rotate = |x: Scalar, y: Scalar| Vector2::new(x * cos_a - y * sin_a, x * sin_a + y * cos_a);
@@ -308,7 +318,7 @@ pub fn score_ellipse_support_detailed(
         let normal = rotate(b * cos, a * sin).try_normalize(1e-8)?;
         Some((ellipse.center + rotate(a * cos, b * sin), normal))
     });
-    score_contour(gradient, ellipse.center, contour, Polarity::Both, config)
+    score_contour(gradient, ellipse.center, contour, polarity, config)
 }
 
 /// Score support for a circle of the rectified frame, on its contour mapped to

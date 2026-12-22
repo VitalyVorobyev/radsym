@@ -44,6 +44,12 @@ the top-level fields' single source of truth, and the pipeline combines them wit
 the tuning via `FrstTuning::to_frst_config`. Most callers only touch the stable
 top-level fields.
 
+### DetectEllipsesConfig
+
+The config of `detect_ellipses`: a `DetectCirclesConfig` as `search`, whose radii
+are mean radii, and an `EllipseRefineConfig` as `refinement`. Convert with
+`DetectEllipsesConfig::from(search)`.
+
 ## Proposal stage
 
 ### FrstConfig
@@ -141,7 +147,7 @@ Stable fields:
 | `max_iterations` | `usize` | `5` | Maximum refinement iterations |
 | `convergence_tol` | `f32` | `0.1` | Convergence threshold (pixels) |
 | `max_center_shift_fraction` | `f32` | `0.4` | Max center shift / seed radius |
-| `max_axis_ratio` | `f32` | `1.8` | Maximum allowed a/b ratio |
+| `max_axis_ratio` | `f32` | `2.5` | Maximum allowed a/b ratio |
 | `advanced` | `EllipseRefineAdvanced` | (see below) | Advanced edge-acquisition and sampling knobs |
 
 `EllipseRefineAdvanced` fields:
@@ -193,8 +199,9 @@ Increase `gradient_threshold` in FrstConfig/RsdConfig to suppress votes from
 noise. Increase `smoothing_factor` for broader peaks that survive noise.
 
 **High-precision localization:**
-Increase `advanced.ray_count` in EllipseRefineConfig for denser angular
-sampling. Decrease `convergence_tol` to force more refinement iterations.
+Keep the image sharp and the contrast high; see
+[contour fit](algorithms/contour-fit.md) for what to expect. The refinement
+settings hardly matter, since the final fit uses the whole edge anyway.
 
 **Real-time budgets:**
 Raise `gradient_threshold`, use fewer radii, or enable the `rayon` feature. Set
@@ -203,5 +210,5 @@ Raise `gradient_threshold`, use fewer radii, or enable the `rayon` feature. Set
 
 **Strong perspective distortion:**
 Use the homography-aware path (HomographyEllipseRefineConfig) when a
-calibrated homography is available. Otherwise, increase `max_axis_ratio` in
-EllipseRefineConfig to permit more eccentric ellipses.
+calibrated homography is available. Otherwise use `detect_ellipses`, and increase
+`max_axis_ratio` in EllipseRefineConfig for circles tilted by more than 65°.

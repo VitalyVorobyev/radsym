@@ -633,16 +633,22 @@ pub fn refine_ellipse_homography(
         status = RefinementStatus::Degenerate;
     }
 
+    // A contour that is not on an edge, or that had to stop at a limit of the
+    // configuration, is not a result.
     let mut circle = fit.fit.circle;
     let mut uncertainty = None;
-    if status != RefinementStatus::Degenerate
-        && let Some((fitted, sigma)) =
-            fit_rectified_contour(gradient, homography, &circle, &image_ellipse)
-        && guard_circle(&fitted, &seed_circle, config)
-    {
-        circle = fitted;
-        uncertainty = Some(sigma);
-        image_ellipse = rectified_circle_to_image_ellipse(homography, &circle)?;
+    if status != RefinementStatus::Degenerate {
+        match fit_rectified_contour(gradient, homography, &circle, &image_ellipse) {
+            None => status = RefinementStatus::Degenerate,
+            Some((fitted, _)) if !guard_circle(&fitted, &seed_circle, config) => {
+                status = RefinementStatus::OutOfBounds;
+            }
+            Some((fitted, sigma)) => {
+                circle = fitted;
+                image_ellipse = rectified_circle_to_image_ellipse(homography, &circle)?;
+                uncertainty = Some(sigma);
+            }
+        }
     }
 
     Ok(HomographyRefinementResult {
