@@ -187,14 +187,6 @@ pub fn sobel_gradient<P: SourcePixel>(image: &ImageView<'_, P>) -> Result<Gradie
     Ok(GradientField { gx, gy })
 }
 
-/// Compute the gradient field of a float image using a 3x3 Sobel operator.
-///
-/// Thin wrapper over the generic [`sobel_gradient`]; kept for explicit `f32`
-/// call sites.
-pub fn sobel_gradient_f32(image: &ImageView<'_, f32>) -> Result<GradientField> {
-    sobel_gradient(image)
-}
-
 /// Compute gradient magnitude image from a gradient field.
 pub fn gradient_magnitude(field: &GradientField) -> Result<OwnedImage<Scalar>> {
     let w = field.width();
@@ -412,14 +404,6 @@ pub fn scharr_gradient<P: SourcePixel>(image: &ImageView<'_, P>) -> Result<Gradi
     Ok(GradientField { gx, gy })
 }
 
-/// Compute the gradient field of a float image using a 3x3 Scharr operator.
-///
-/// Thin wrapper over the generic [`scharr_gradient`]; kept for explicit `f32`
-/// call sites.
-pub fn scharr_gradient_f32(image: &ImageView<'_, f32>) -> Result<GradientField> {
-    scharr_gradient(image)
-}
-
 /// Compute the gradient field using the specified operator.
 ///
 /// Dispatches to [`sobel_gradient`] or [`scharr_gradient`] based on `operator`.
@@ -453,17 +437,6 @@ pub fn compute_gradient<P: SourcePixel>(
         GradientOperator::Sobel => sobel_gradient(image),
         GradientOperator::Scharr => scharr_gradient(image),
     }
-}
-
-/// Compute the gradient field of a float image using the specified operator.
-///
-/// Thin wrapper over the generic [`compute_gradient`]; kept for explicit `f32`
-/// call sites.
-pub fn compute_gradient_f32(
-    image: &ImageView<'_, f32>,
-    operator: GradientOperator,
-) -> Result<GradientField> {
-    compute_gradient(image, operator)
 }
 
 #[cfg(test)]
@@ -734,7 +707,7 @@ mod tests {
         let img_f32 = ImageView::from_slice(&data_f32, 5, 3).unwrap();
 
         let grad_u8 = scharr_gradient(&img_u8).unwrap();
-        let grad_f32 = scharr_gradient_f32(&img_f32).unwrap();
+        let grad_f32 = scharr_gradient(&img_f32).unwrap();
 
         let (gx_u8, gy_u8) = grad_u8.get(2, 1).unwrap();
         let (gx_f32, gy_f32) = grad_f32.get(2, 1).unwrap();
@@ -759,8 +732,8 @@ mod tests {
         ];
         let image = ImageView::from_slice(&data, 5, 3).unwrap();
 
-        let sobel = compute_gradient_f32(&image, GradientOperator::Sobel).unwrap();
-        let scharr = compute_gradient_f32(&image, GradientOperator::Scharr).unwrap();
+        let sobel = compute_gradient(&image, GradientOperator::Sobel).unwrap();
+        let scharr = compute_gradient(&image, GradientOperator::Scharr).unwrap();
 
         let (sobel_gx, _) = sobel.get(2, 1).unwrap();
         let (scharr_gx, _) = scharr.get(2, 1).unwrap();

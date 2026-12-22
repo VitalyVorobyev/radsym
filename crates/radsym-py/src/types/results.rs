@@ -185,6 +185,52 @@ impl PyRerankedProposal {
     }
 }
 
+/// How well the image determines a refined circle or ellipse.
+///
+/// Estimated from the scatter of the gradient along the contour. It does not
+/// cover errors common to the whole contour, such as lens distortion.
+///
+/// Attributes:
+///     center_covariance (tuple[tuple[float, float], tuple[float, float]]):
+///         Covariance of the center (x, y) in pixels squared.
+///     center_sigma (float): Standard deviation of the center along one axis.
+///     radius_sigma (float): Standard deviation of the (mean) radius.
+#[pyclass(name = "Uncertainty", skip_from_py_object)]
+#[derive(Clone, Copy)]
+pub struct PyUncertainty {
+    pub inner: radsym::Uncertainty,
+}
+
+#[pymethods]
+impl PyUncertainty {
+    /// Covariance of the center (x, y) in pixels squared.
+    #[getter]
+    fn center_covariance(&self) -> ((f32, f32), (f32, f32)) {
+        let c = &self.inner.center_covariance;
+        ((c[(0, 0)], c[(0, 1)]), (c[(1, 0)], c[(1, 1)]))
+    }
+
+    /// Standard deviation of the center along one axis, in pixels.
+    #[getter]
+    fn center_sigma(&self) -> f32 {
+        self.inner.center_sigma()
+    }
+
+    /// Standard deviation of the (mean) radius, in pixels.
+    #[getter]
+    fn radius_sigma(&self) -> f32 {
+        self.inner.radius_sigma
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Uncertainty(center_sigma={:.4}, radius_sigma={:.4})",
+            self.inner.center_sigma(),
+            self.inner.radius_sigma
+        )
+    }
+}
+
 /// Result of iterative circle refinement.
 ///
 /// Attributes:
@@ -194,16 +240,24 @@ impl PyRerankedProposal {
 ///     residual (float): Final residual (center shift at last iteration).
 ///     iterations (int): Number of iterations performed.
 ///     converged (bool): True if status is ``"converged"``.
+///     uncertainty (Uncertainty | None): Estimated error of the circle.
 #[pyclass(name = "CircleRefinementResult")]
 pub struct PyCircleRefinementResult {
     pub circle: radsym::Circle,
     pub status: radsym::RefinementStatus,
     pub residual: f32,
     pub iterations: usize,
+    pub uncertainty: Option<radsym::Uncertainty>,
 }
 
 #[pymethods]
 impl PyCircleRefinementResult {
+    /// Uncertainty of the hypothesis; None if the final fit to the edge failed.
+    #[getter]
+    fn uncertainty(&self) -> Option<PyUncertainty> {
+        self.uncertainty.map(|inner| PyUncertainty { inner })
+    }
+
     /// The refined circle hypothesis.
     #[getter]
     fn hypothesis(&self) -> PyCircle {
@@ -252,16 +306,24 @@ impl PyCircleRefinementResult {
 ///     residual (float): Final residual.
 ///     iterations (int): Number of iterations performed.
 ///     converged (bool): True if status is ``"converged"``.
+///     uncertainty (Uncertainty | None): Estimated error of the ellipse.
 #[pyclass(name = "EllipseRefinementResult")]
 pub struct PyEllipseRefinementResult {
     pub ellipse: radsym::Ellipse,
     pub status: radsym::RefinementStatus,
     pub residual: f32,
     pub iterations: usize,
+    pub uncertainty: Option<radsym::Uncertainty>,
 }
 
 #[pymethods]
 impl PyEllipseRefinementResult {
+    /// Uncertainty of the hypothesis; None if the final fit to the edge failed.
+    #[getter]
+    fn uncertainty(&self) -> Option<PyUncertainty> {
+        self.uncertainty.map(|inner| PyUncertainty { inner })
+    }
+
     /// The refined ellipse hypothesis.
     #[getter]
     fn hypothesis(&self) -> PyEllipse {
@@ -312,6 +374,12 @@ pub struct PyHomographyRefinementResult {
 
 #[pymethods]
 impl PyHomographyRefinementResult {
+    /// Uncertainty of the hypothesis; None if the final fit to the edge failed.
+    #[getter]
+    fn uncertainty(&self) -> Option<PyUncertainty> {
+        self.inner.uncertainty.map(|inner| PyUncertainty { inner })
+    }
+
     #[getter]
     fn image_ellipse(&self) -> PyEllipse {
         PyEllipse {
@@ -432,6 +500,7 @@ impl PyPointRefinementResult {
 ///         available through the diagnostics channel, not the detection.
 ///     status (str): Refinement convergence status.
 ///     converged (bool): True if refinement converged.
+///     uncertainty (Uncertainty | None): Estimated error of the circle.
 #[pyclass(name = "Detection")]
 pub struct PyDetection {
     pub inner: radsym::Detection<radsym::Circle>,
@@ -439,6 +508,12 @@ pub struct PyDetection {
 
 #[pymethods]
 impl PyDetection {
+    /// Uncertainty of the hypothesis; None if the final fit to the edge failed.
+    #[getter]
+    fn uncertainty(&self) -> Option<PyUncertainty> {
+        self.inner.uncertainty.map(|inner| PyUncertainty { inner })
+    }
+
     /// Refined circle hypothesis.
     #[getter]
     fn hypothesis(&self) -> PyCircle {
@@ -474,6 +549,71 @@ impl PyDetection {
             self.inner.hypothesis.center.x,
             self.inner.hypothesis.center.y,
             self.inner.hypothesis.radius,
+            self.inner.score.total,
+            status_to_str(&self.inner.status),
+        )
+    }
+}
+
+/// A detected ellipse from the one-call :func:`detect_ellipses` pipeline.
+///
+/// Attributes:
+///     hypothesis (Ellipse): Refined ellipse hypothesis.
+///     score (float): Headline support score (``total``) in ``[0, 1]``. The
+///         per-component breakdown (ringness, angular coverage, degeneracy) is
+///         available through the diagnostics channel, not the detection.
+///     status (str): Refinement convergence status.
+///     converged (bool): True if refinement converged.
+///     uncertainty (Uncertainty | None): Estimated error of the ellipse.
+#[pyclass(name = "EllipseDetection")]
+pub struct PyEllipseDetection {
+    pub inner: radsym::Detection<radsym::Ellipse>,
+}
+
+#[pymethods]
+impl PyEllipseDetection {
+    /// Uncertainty of the hypothesis; None if the final fit to the edge failed.
+    #[getter]
+    fn uncertainty(&self) -> Option<PyUncertainty> {
+        self.inner.uncertainty.map(|inner| PyUncertainty { inner })
+    }
+
+    /// Refined ellipse hypothesis.
+    #[getter]
+    fn hypothesis(&self) -> PyEllipse {
+        PyEllipse {
+            inner: self.inner.hypothesis,
+        }
+    }
+
+    /// Headline support score (``total``) from gradient evidence.
+    ///
+    /// The compact :class:`EllipseDetection` carries only the headline total. The
+    /// per-component breakdown is reached through the diagnostics channel.
+    #[getter]
+    fn score(&self) -> f32 {
+        self.inner.score.total
+    }
+
+    /// Convergence status string.
+    #[getter]
+    fn status(&self) -> &'static str {
+        status_to_str(&self.inner.status)
+    }
+
+    /// True if refinement converged.
+    #[getter]
+    fn converged(&self) -> bool {
+        matches!(self.inner.status, radsym::RefinementStatus::Converged)
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "EllipseDetection(center=({:.1}, {:.1}), axes=({:.1}, {:.1}), score={:.3}, status='{}')",
+            self.inner.hypothesis.center.x,
+            self.inner.hypothesis.center.y,
+            self.inner.hypothesis.semi_major,
+            self.inner.hypothesis.semi_minor,
             self.inner.score.total,
             status_to_str(&self.inner.status),
         )

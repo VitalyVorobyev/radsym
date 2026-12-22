@@ -5,7 +5,7 @@
 //! ```
 //!
 //! This imports the types and functions needed for the standard
-//! propose-score-refine pipeline without requiring individual imports.
+//! propose-refine-score pipeline without requiring individual imports.
 //!
 //! ## Smoke test: one-call detection via prelude
 //!
@@ -46,7 +46,7 @@
 // Core types
 pub use crate::core::coords::PixelCoord;
 pub use crate::core::error::{RadSymError, Result};
-pub use crate::core::geometry::{Annulus, Circle, Ellipse};
+pub use crate::core::geometry::{Circle, Ellipse};
 pub use crate::core::gradient::{
     GradientField, GradientOperator, compute_gradient, scharr_gradient, sobel_gradient,
 };
@@ -73,4 +73,7 @@ pub use crate::refine::ellipse::{EllipseRefineConfig, refine_ellipse};
 pub use crate::refine::result::{RefinementResult, RefinementStatus};
 
 // Pipeline
-pub use crate::pipeline::{CircleDetection, DetectCirclesConfig, Detection, detect_circles};
+pub use crate::pipeline::{
+    CircleDetection, DetectCirclesConfig, DetectEllipsesConfig, Detection, EllipseDetection,
+    detect_circles, detect_ellipses,
+};

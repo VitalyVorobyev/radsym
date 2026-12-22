@@ -8,7 +8,7 @@ requiring proportionally large voting radii.
 
 The pyramid types live under `radsym::core::pyramid` — they are not re-exported
 at the crate root, since multi-scale access is a power-user tool rather than
-part of the common detect-score-refine contract.
+part of the common propose-refine-score contract.
 
 ## PyramidWorkspace
 

@@ -16,6 +16,6 @@ pub mod heatmap;
 pub mod overlay;
 
 pub use crate::support::score::SupportScoreBreakdown;
-pub use detection::{CircleDetectionDiagnostics, RejectedProposal, RejectionReason};
+pub use detection::{DetectionDiagnostics, RejectedProposal, RejectionReason};
 pub use heatmap::{Colormap, DiagnosticImage, response_heatmap};
 pub use overlay::{overlay_circle, overlay_ellipse, overlay_marker, overlay_proposals};

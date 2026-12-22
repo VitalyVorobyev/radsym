@@ -13,17 +13,17 @@ finding circles and ellipses in images.
 ## Why radsym?
 
 - **Fast** — cache-blocked voting, optionally parallel, with single-pass fused variants
-- **Accurate** — subpixel centers and radii, tested against ground truth
-- **Composable** — use any stage independently: propose, score, refine
+- **Accurate** — [about 0.01 px](book/src/algorithms/contour-fit.md) on clean synthetic edges, with an uncertainty for each result
+- **Composable** — use any stage independently: propose, refine, score
 - **Minimal deps** — `nalgebra`, `thiserror` and the small `box-image-pyramid`; no OpenCV
 - **Deterministic** — same input always produces the same output
 
 ## Pipeline overview
 
 ```
-Image --> Gradient --> Proposals --> Support scoring --> Refinement
-           Sobel       FRST/RSD     annulus sampling     radial center
-                                    coverage analysis    circle/ellipse fit
+Image --> Gradient --> Proposals --> Refinement --> Support score
+           Sobel       FRST/RSD      circle or       visible fraction
+           Scharr                    ellipse fit     of the contour
 ```
 
 ## Quick start
@@ -32,7 +32,7 @@ Add to `Cargo.toml`:
 
 ```toml
 [dependencies]
-radsym = "0.5"
+radsym = "0.6"
 ```
 
 Detect circles in an image with the one-call pipeline:
@@ -57,7 +57,7 @@ let image = ImageView::from_slice(&data, size, size).unwrap();
 let config = DetectCirclesConfig::for_radii([9, 10, 11])
     .polarity(Polarity::Bright)
     .radius_hint(10.0)
-    .min_score(0.7);
+    .min_score(0.6);
 let detections = detect_circles(&image, &config).unwrap();
 
 for det in &detections {
@@ -74,11 +74,12 @@ score. Each `CircleDetection` carries the refined `Circle`, a `SupportScore`,
 and a `RefinementStatus`. Need the response map, raw proposals, rejected
 candidates, and per-detection score breakdowns? Call
 `detect_circles_with_diagnostics`, which returns the same result plus a
-`CircleDetectionDiagnostics`.
+`DetectionDiagnostics`. For circles seen at an angle, `detect_ellipses` takes the
+same config (`&config.into()`).
 
 ### Composable stages
 
-For per-stage control, drive the propose-score-refine stages directly:
+For per-stage control, drive the propose-refine-score stages directly:
 
 ```rust
 use radsym::{
@@ -117,12 +118,12 @@ struct literals.
 |--------|---------|
 | `core` | Types, image views, geometry, gradient, NMS, pyramids |
 | `propose` | Center voting: FRST (Loy & Zelinsky 2002), RSD (Barnes et al. 2008) |
-| `support` | Annulus gradient sampling, support scoring |
+| `support` | Support scoring |
 | `refine` | Parthasarathy radial center (2012), iterative circle/ellipse fit |
 | `diagnostics` | Heatmap rendering, shape overlays, detection diagnostics |
 | `affine` | GFRS elliptical voting (Ni et al. 2012) -- feature-gated |
 
-The crate root re-exports the common detect-score-refine contract. Low-level
+The crate root re-exports the common propose-refine-score contract. Low-level
 helpers stay under their module paths: pyramids under `core::pyramid`,
 non-maximum suppression under `core::nms`, and visualization under
 `diagnostics`.
@@ -135,7 +136,6 @@ All features are opt-in.
 |---------|----------------|
 | `rayon` | Parallel proposal voting (multi-radius, fused and multi-band); output identical to the sequential build |
 | `image-io` | PNG/JPEG image loading via the `image` crate |
-| `tracing` | Log events from the pyramid dependency; radsym itself emits none yet |
 | `affine` | Experimental affine-aware extensions (GFRS) |
 | `serde` | Serialization for configs and results |
 | `schemars` | `JsonSchema` for the detection config types (implies `serde`); schema in `schemas/detect_circles_config.json` |
@@ -143,14 +143,11 @@ All features are opt-in.
 
 ## Known limitations
 
-- **The support score is a ranking, not a probability.** It ignores edge
-  strength and polarity: circles in pure noise score 0.58 to 0.76, a clean disc
-  0.99 and a noisy one about 0.88. Set `min_score` from your own images; values
-  below 0.6 reject almost nothing.
-- **Detections can carry a failed refinement.** Check `status`: only `Converged`
-  means that the circle was refined.
-- **Near-duplicates are not merged.** Several proposals can converge to the same
-  circle.
+- **Noise contains small blobs.** Below a radius of about 5 px they score like
+  targets. Raise `gradient_threshold` to reject them by contrast.
+- **Partly visible circles score low**, about the visible fraction. Lower
+  `min_score` (default 0.5) to keep them.
+- **Tilted circles are ellipses.** Use `detect_ellipses` for them.
 - **`gradient_threshold` is in input units**, so it depends on bit depth.
 - **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the
   simplest way to speed up detection.

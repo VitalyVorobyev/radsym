@@ -51,13 +51,16 @@ pub struct RadialCenterConfig {
 impl RadialCenterConfig {
     /// Validate configuration parameters.
     pub fn validate(&self) -> crate::core::error::Result<()> {
-        use crate::core::error::RadSymError;
-        if self.patch_radius == 0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "patch_radius must be > 0",
-            });
-        }
-        Ok(())
+        use crate::core::validate::{count_in, non_negative};
+        count_in(
+            self.patch_radius,
+            1..=4096,
+            "patch_radius must be in 1..=4096",
+        )?;
+        non_negative(
+            self.gradient_threshold,
+            "gradient_threshold must be finite and >= 0",
+        )
     }
 }
 
@@ -120,6 +123,7 @@ impl LineFit {
                 status: RefinementStatus::Degenerate,
                 residual: 0.0,
                 iterations: 0,
+                uncertainty: None,
             };
         }
 
@@ -139,6 +143,7 @@ impl LineFit {
             status,
             residual: shift,
             iterations: 1,
+            uncertainty: None,
         }
     }
 }
@@ -171,6 +176,7 @@ pub fn radial_center_refine(
             status: RefinementStatus::OutOfBounds,
             residual: 0.0,
             iterations: 0,
+            uncertainty: None,
         });
     }
 
@@ -270,6 +276,7 @@ pub fn radial_center_refine_from_gradient(
             status: RefinementStatus::OutOfBounds,
             residual: 0.0,
             iterations: 0,
+            uncertainty: None,
         });
     }
 

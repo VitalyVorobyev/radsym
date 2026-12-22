@@ -77,20 +77,20 @@
   <header class="top">
     <h1>Performance</h1>
     <div class="sub">Where the milliseconds go, measured per image on a single thread. Voting dominates when there are
-      few proposals; scoring and refinement take over when there are many.</div>
+      few proposals; refinement and scoring take over when there are many.</div>
   </header>
   <div class="chips" id="chips"></div>
 
   <h2>Per-image stage breakdown</h2>
   <div class="desc">Median time per stage: <b>gradient</b> &rarr; <b>voting</b> &rarr; <b>extract</b> (non-maximum
-    suppression) &rarr; <b>score</b> (every proposal) &rarr; <b>refine</b> (accepted proposals). The disk runs
+    suppression) &rarr; <b>refine</b> (every proposal) &rarr; <b>score</b>. The disk runs
     <code>detect_circles</code> with FRST; the other two vote with RSD and fit ellipses.</div>
   <div class="legend">
     <span><i class="sw" style="background:var(--amber)"></i> gradient</span>
     <span><i class="sw" style="background:var(--blue)"></i> voting</span>
     <span><i class="sw" style="background:var(--teal)"></i> extract (NMS)</span>
-    <span><i class="sw" style="background:var(--green)"></i> score</span>
     <span><i class="sw" style="background:var(--rose)"></i> refine</span>
+    <span><i class="sw" style="background:var(--green)"></i> score</span>
   </div>
   <div id="imagecards"></div>
 
@@ -152,13 +152,13 @@ function renderImageCard(img) {
     "<span>radii <b>[" + img.radii.join(", ") + "]</b></span>";
   card.append(h, file, meta);
 
-  // Five-stage stacked bar (gradient → voting → extract → score → refine).
+  // Five-stage stacked bar (gradient → voting → extract → refine → score).
   const stages = [
     { label: "gradient", v: img.gradient_ms, color: C.gradient },
     { label: "voting", v: img.voting_ms, color: C.voting },
     { label: "extract (NMS)", v: img.extract_ms, color: C.extract },
-    { label: "score", v: img.score_ms, color: C.score },
     { label: "refine", v: img.refine_ms, color: C.refine },
+    { label: "score", v: img.score_ms, color: C.score },
   ].filter(s => s.v != null);
   const total = stages.reduce((a, s) => a + s.v, 0) || 1;
   card.appendChild(bar("stage p50",

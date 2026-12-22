@@ -17,12 +17,14 @@ use crate::support::score::SupportScoreBreakdown;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum RejectionReason {
-    /// Support evidence was degenerate (too few gradient samples).
+    /// The refined circle has too few gradient samples to score.
     Degenerate,
     /// Support score was below the configured `min_score`.
     LowScore,
-    /// Circle refinement returned an error for this proposal.
+    /// Refinement found no circular edge, or drifted too far from the proposal.
     RefinementFailed,
+    /// The refined circle matches a detection with a better score.
+    Duplicate,
 }
 
 /// A center proposal the pipeline evaluated but did not accept.
@@ -34,8 +36,8 @@ pub struct RejectedProposal {
     pub proposal: Proposal,
     /// Why the proposal was rejected.
     pub reason: RejectionReason,
-    /// Support score breakdown computed for the proposal before it was
-    /// rejected.
+    /// Support score breakdown of the refined circle, or of the initial one if
+    /// refinement failed.
     ///
     /// A rejection diagnostic carries the full evidence breakdown rather than
     /// the compact [`SupportScore`](crate::support::score::SupportScore) so the
@@ -51,7 +53,7 @@ pub struct RejectedProposal {
 /// for debugging, parameter tuning, and visualization, and its shape may evolve.
 #[derive(Debug)]
 #[non_exhaustive]
-pub struct CircleDetectionDiagnostics {
+pub struct DetectionDiagnostics {
     /// The response map that proposals were extracted from.
     pub response: ResponseMap,
     /// Every center proposal extracted from the response map, before scoring.

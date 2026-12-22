@@ -32,6 +32,18 @@ pub fn gradient_operator_from_str(s: &str) -> PyResult<radsym::GradientOperator>
     }
 }
 
+pub fn proposer_from_str(s: &str) -> PyResult<radsym::Proposer> {
+    match s.to_lowercase().as_str() {
+        "frst" => Ok(radsym::Proposer::Frst),
+        "frst_fused" => Ok(radsym::Proposer::FrstFused),
+        "rsd" => Ok(radsym::Proposer::Rsd),
+        "rsd_fused" => Ok(radsym::Proposer::RsdFused),
+        _ => Err(PyValueError::new_err(format!(
+            "unknown proposer '{s}', expected 'frst', 'frst_fused', 'rsd' or 'rsd_fused'"
+        ))),
+    }
+}
+
 pub fn colormap_from_str(s: &str) -> PyResult<radsym::diagnostics::heatmap::Colormap> {
     use radsym::diagnostics::heatmap::Colormap;
     match s.to_lowercase().as_str() {

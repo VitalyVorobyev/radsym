@@ -79,7 +79,7 @@ and $\theta = 0$), the refiner executes up to `max_iterations` rounds:
 3. **Guard constraints.** After each update the candidate ellipse is checked:
    - Semi-minor axis must be at least $0.55 \times r_{\text{seed}}$.
    - Semi-major axis must be at most $1.6 \times r_{\text{seed}}$.
-   - Axis ratio $a/b$ must not exceed `max_axis_ratio` (default 1.8).
+   - Axis ratio $a/b$ must not exceed `max_axis_ratio` (default 2.5).
    - Center shift from the original seed must be within
      `max_center_shift_fraction` $\times\, r_{\text{seed}}$ (default 0.4).
    - The ellipse must remain within image bounds.
@@ -90,6 +90,11 @@ and $\theta = 0$), the refiner executes up to `max_iterations` rounds:
 4. **Convergence.** The loop terminates early when the center shift and axis
    changes between successive iterations fall below `convergence_tol` (default
    0.1 pixels).
+
+### Final fit
+
+The edge points above lie on the sampling grid, so the loop is accurate to about
+0.1 px only. A [contour fit](contour-fit.md) of all five parameters follows.
 
 ### Initial edge search
 
@@ -110,7 +115,7 @@ pub struct EllipseRefineConfig {
     pub max_iterations: usize,           // 5
     pub convergence_tol: f32,            // 0.1
     pub max_center_shift_fraction: f32,  // 0.4
-    pub max_axis_ratio: f32,             // 1.8
+    pub max_axis_ratio: f32,             // 2.5
     pub advanced: EllipseRefineAdvanced,
 }
 
@@ -130,14 +135,6 @@ pub struct EllipseRefineAdvanced {
 | `advanced.normal_search_half_width` | Wider search window, tolerates larger initial error |
 | `max_axis_ratio` | Permits more eccentric ellipses |
 | `max_center_shift_fraction` | Allows larger center correction from the seed |
-
-## Accuracy
-
-Edge points are taken at the sampling step (1 px radially, 0.75 px along the
-normal) without subpixel interpolation. On anti-aliased discs of radius 8 to
-26 px with noise up to 12 gray levels, the median error is about 0.1 px for the
-center and 0.2 px for the axes. If the
-target is a circle, `refine_circle` is more accurate.
 
 ## Reference
 

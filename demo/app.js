@@ -23,8 +23,8 @@ const els = {};
   'runBtn', 'autoRun', 'status', 'timings', 'gallery', 'fileInput', 'galleryCaption',
   'algorithm', 'radii', 'polarity', 'minScore', 'gradientOperator', 'radiusHint',
   'alpha', 'gradientThreshold', 'smoothingFactor', 'nmsRadius', 'nmsThreshold',
-  'maxDetections', 'numAngular', 'numRadial', 'annulusMargin', 'minSamples',
-  'weightRingness', 'weightCoverage', 'maxIterations', 'convergenceTol', 'maxCenterDrift',
+  'maxDetections', 'numAngular', 'annulusMargin', 'minSamples',
+  'maxIterations', 'convergenceTol', 'maxCenterDrift',
   'colorMode', 'zoom', 'showDetections', 'showProposals', 'showAnnulus', 'showLabels',
   'showGroundTruth', 'resetBtn', 'resultSub', 'chipCount', 'chipAlgo', 'viewportWrap',
   'viewport', 'cvImage', 'cvOverlay', 'inspector', 'inspectorSub', 'legendMode',
@@ -36,8 +36,8 @@ const els = {};
 const DETECTION_PARAMS = [
   'algorithm', 'radii', 'polarity', 'minScore', 'gradientOperator', 'radiusHint',
   'alpha', 'gradientThreshold', 'smoothingFactor', 'nmsRadius', 'nmsThreshold',
-  'maxDetections', 'numAngular', 'numRadial', 'annulusMargin', 'minSamples',
-  'weightRingness', 'weightCoverage', 'maxIterations', 'convergenceTol', 'maxCenterDrift',
+  'maxDetections', 'numAngular', 'annulusMargin', 'minSamples',
+  'maxIterations', 'convergenceTol', 'maxCenterDrift',
 ];
 // View-only controls that just redraw overlays / legend.
 const VIEW_PARAMS = ['colorMode', 'showDetections', 'showProposals', 'showAnnulus', 'showLabels', 'showGroundTruth'];
@@ -47,21 +47,21 @@ const VAL_FMT = {
   minScore: (v) => v.toFixed(2), radiusHint: (v) => v.toFixed(1), alpha: (v) => v.toFixed(1),
   gradientThreshold: (v) => v.toFixed(0), smoothingFactor: (v) => v.toFixed(1),
   nmsRadius: (v) => v.toFixed(0), nmsThreshold: (v) => v.toFixed(2), numAngular: (v) => v.toFixed(0),
-  numRadial: (v) => v.toFixed(0), annulusMargin: (v) => v.toFixed(2), minSamples: (v) => v.toFixed(0),
-  weightRingness: (v) => v.toFixed(2), weightCoverage: (v) => v.toFixed(2), maxIterations: (v) => v.toFixed(0),
+  annulusMargin: (v) => v.toFixed(2), minSamples: (v) => v.toFixed(0),
+  maxIterations: (v) => v.toFixed(0),
   convergenceTol: (v) => v.toFixed(2), maxCenterDrift: (v) => v.toFixed(2), zoom: (v) => v.toFixed(1) + '×',
 };
 
 const DEFAULTS = {
-  algorithm: 'frst', radii: '9,11,13,15,17', polarity: 'both', minScore: 0, gradientOperator: 'sobel',
+  algorithm: 'frst', radii: '9,11,13,15,17', polarity: 'both', minScore: 0.5, gradientOperator: 'sobel',
   radiusHint: 10, alpha: 2, gradientThreshold: 0, smoothingFactor: 0.5, nmsRadius: 5, nmsThreshold: 0,
-  maxDetections: 1000, numAngular: 64, numRadial: 9, annulusMargin: 0.3, minSamples: 8,
-  weightRingness: 0.6, weightCoverage: 0.4, maxIterations: 10, convergenceTol: 0.1, maxCenterDrift: 0.5,
+  maxDetections: 1000, numAngular: 64, annulusMargin: 0.3, minSamples: 8,
+  maxIterations: 10, convergenceTol: 0.1, maxCenterDrift: 0.5,
 };
 
 const ALGO_LABEL = { frst: 'FRST', frst_fused: 'FRST · fused', rsd: 'RSD', rsd_fused: 'RSD · fused' };
-const STATUS_LABEL = ['Converged', 'Max iterations', 'Degenerate', 'Out of bounds'];
-const STATUS_COLOR = ['#3ddc84', '#f2a93d', '#ff6b6b', '#8294b0'];
+const STATUS_LABEL = ['Converged', 'Max iterations'];
+const STATUS_COLOR = ['#3ddc84', '#f2a93d'];
 
 // ---------------------------------------------------------------------------
 // State
@@ -276,11 +276,8 @@ function configureProcessor() {
   p.set_nms_threshold(num('nmsThreshold'));
   p.set_max_detections(int('maxDetections'));
   p.set_num_angular_samples(int('numAngular'));
-  p.set_num_radial_samples(int('numRadial'));
   p.set_annulus_margin(num('annulusMargin'));
   p.set_min_samples(int('minSamples'));
-  p.set_weight_ringness(num('weightRingness'));
-  p.set_weight_coverage(num('weightCoverage'));
   p.set_max_iterations(int('maxIterations'));
   p.set_convergence_tol(num('convergenceTol'));
   p.set_max_center_drift(num('maxCenterDrift'));
@@ -535,9 +532,9 @@ function renderLegend() {
     ramp.style.border = '1px solid var(--edge)';
     els.legendMax.textContent = '1.0';
     const notes = {
-      score: 'Combined support score (ringness × weight + coverage × weight). Higher = stronger radial evidence.',
-      ringness: 'How consistently the gradient points at the center around the annulus.',
-      coverage: 'Fraction of the annulus with supporting gradient evidence.',
+      score: 'Ringness × coverage, roughly the visible fraction of the circle.',
+      ringness: 'How consistently the gradient along the circle points in or out.',
+      coverage: 'Fraction of the circle that carries an edge.',
     };
     els.legendNote.textContent = notes[mode];
   }
@@ -561,7 +558,7 @@ function renderLegend() {
 // ---------------------------------------------------------------------------
 
 const TIMING_COLORS = { gradient: '#f2a93d', response: '#5b9dff', proposals: '#33c6e3', detect: '#3ddc84' };
-const TIMING_LABEL = { gradient: 'gradient', response: 'response', proposals: 'proposals', detect: 'score+refine' };
+const TIMING_LABEL = { gradient: 'gradient', response: 'response', proposals: 'proposals', detect: 'refine+score' };
 function renderTimings(t) {
   const max = Math.max(...Object.values(t), 0.01);
   els.timings.innerHTML = '';
@@ -580,10 +577,7 @@ function renderTimings(t) {
 function updateChips() {
   els.chipCount.innerHTML = `<b>${results.detections.length}</b> detection${results.detections.length === 1 ? '' : 's'}`;
   els.chipAlgo.textContent = ALGO_LABEL[els.algorithm.value];
-  const algo = els.algorithm.value;
-  els.resultSub.textContent = algo === 'frst'
-    ? 'FRST proposals (per-proposal scale) → score → refine'
-    : `${ALGO_LABEL[algo]} proposals (at radius hint) → score → refine`;
+  els.resultSub.textContent = `${ALGO_LABEL[els.algorithm.value]} proposals → refine → score`;
 }
 
 function renderInspector(d) {
@@ -680,11 +674,8 @@ function applyParams(p) {
   setIf('nmsThreshold', 'nmsThreshold');
   setIf('maxDetections', 'maxDetections');
   setIf('numAngular', 'numAngular');
-  setIf('numRadial', 'numRadial');
   setIf('annulusMargin', 'annulusMargin');
   setIf('minSamples', 'minSamples');
-  setIf('weightRingness', 'weightRingness');
-  setIf('weightCoverage', 'weightCoverage');
   setIf('maxIterations', 'maxIterations');
   setIf('convergenceTol', 'convergenceTol');
   setIf('maxCenterDrift', 'maxCenterDrift');

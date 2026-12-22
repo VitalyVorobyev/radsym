@@ -11,7 +11,7 @@ deep learning models.
 The library is built around four principles:
 
 - **Composable stages.** Every algorithm is a standalone function with explicit
-  inputs and outputs. You can use the full propose-score-refine pipeline, or
+  inputs and outputs. You can use the full propose-refine-score pipeline, or
   pick individual stages and wire them into your own workflow.
 - **CPU-first.** All computation runs on the CPU with no GPU or OpenCL
   dependency. The optional `rayon` feature flag enables data-parallel execution
@@ -33,21 +33,16 @@ and autonomous systems (traffic sign detection, wheel localization).
 
 ## The Three-Stage Pipeline
 
-Detection follows a propose-score-refine architecture:
+Detection follows a propose-refine-score architecture:
 
 1. **Propose.** Gradient voting (FRST or RSD) builds a response map that peaks
    at likely centers of radial symmetry. Non-maximum suppression extracts a
    sparse set of candidate locations.
-2. **Score.** Each proposal is evaluated by sampling gradients in an annulus
-   around the hypothesized circle or ellipse. The resulting score combines a
-   *ringness* metric (gradient alignment) with *angular coverage* (how much of
-   the circumference has evidence). The scoring functions return a
-   `SupportScore` with the headline `total`; their `_detailed` variants return
-   the components as well.
-3. **Refine.** Surviving hypotheses are refined to subpixel accuracy using the
-   Parthasarathy radial center algorithm for the center, the peak of the mean
-   radial gradient for the radius, and iterative least-squares fitting for
-   ellipses.
+2. **Refine.** Each candidate is refined to subpixel accuracy: the
+   Parthasarathy radial center and the peak of the mean radial gradient for
+   circles, a least-squares fit of edge points for ellipses.
+3. **Score.** The support score is roughly the visible fraction of the refined
+   contour. Weak candidates are dropped.
 
 For the common case of detecting circles in a single image, the convenience
 function `detect_circles` wraps all three stages into one call, configurable

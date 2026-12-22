@@ -18,3 +18,4 @@ pub mod polarity;
 pub mod pyramid;
 pub mod scalar;
 pub(crate) mod unchecked;
+pub(crate) mod validate;

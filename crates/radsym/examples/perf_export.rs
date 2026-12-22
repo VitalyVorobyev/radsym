@@ -6,9 +6,9 @@
 //!
 //! The per-image stage breakdown mirrors the exact decomposition of
 //! [`radsym::detect_circles`] (see `src/pipeline.rs::run_detection`): the
-//! gradient is computed once and reused by voting, scoring, and refinement; the
-//! FRST response feeds proposal extraction; every proposal is scored; only
-//! non-degenerate proposals at or above `min_score` are refined. Timing the same
+//! gradient is computed once and reused by voting, refinement, and scoring; the
+//! FRST response feeds proposal extraction; every proposal is refined, and the
+//! refined circle scored. Timing the same
 //! sequence of public stage functions keeps these numbers faithful to a real
 //! `detect_circles` call — the page asserts the stage sum ≈ end-to-end.
 //!
@@ -219,35 +219,28 @@ fn time_stages(image: &OwnedImage<u8>, cfg: &DetectCirclesConfig) -> StageTimes 
         let proposals = extract_proposals(black_box(&response), &cfg.advanced.nms, cfg.polarity);
         let e_ms = t.elapsed().as_secs_f64() * 1e3;
 
-        // Stage 4: score EVERY proposal. `run_detection` also measures each
+        // Stage 4: refine every proposal. `run_detection` also measures each
         // proposal's radius here; with one proposal per disk that is microseconds.
         let t = Instant::now();
-        let mut scored = Vec::with_capacity(proposals.len());
-        for proposal in &proposals {
-            let circle = Circle::new(proposal.seed.position, cfg.radius_hint);
-            let breakdown = score_circle_support_detailed(
-                black_box(&gradient),
-                black_box(&circle),
-                &cfg.advanced.scoring,
-            );
-            scored.push((circle, breakdown));
-        }
-        let s_ms = t.elapsed().as_secs_f64() * 1e3;
+        let refined: Vec<_> = proposals
+            .iter()
+            .filter_map(|proposal| {
+                let circle = Circle::new(proposal.seed.position, cfg.radius_hint);
+                refine_circle(black_box(&gradient), &circle, &cfg.advanced.refinement).ok()
+            })
+            .collect();
+        let r_ms = t.elapsed().as_secs_f64() * 1e3;
 
-        // Stage 5: refine only accepted proposals (non-degenerate AND
-        // >= min_score).
+        // Stage 5: score the refined circles.
         let t = Instant::now();
-        for (circle, breakdown) in &scored {
-            if breakdown.is_degenerate || breakdown.total < cfg.min_score {
-                continue;
-            }
-            let _ = black_box(refine_circle(
+        for result in &refined {
+            black_box(score_circle_support_detailed(
                 black_box(&gradient),
-                black_box(circle),
-                &cfg.advanced.refinement,
+                &result.hypothesis,
+                &cfg.advanced.scoring,
             ));
         }
-        let r_ms = t.elapsed().as_secs_f64() * 1e3;
+        let s_ms = t.elapsed().as_secs_f64() * 1e3;
 
         black_box(&response);
         if i >= warmup {
@@ -409,8 +402,7 @@ fn synthetic_config() -> DetectCirclesConfig {
     // `max_detections = 1` keeps only the single real disk.
     let mut cfg = DetectCirclesConfig::for_radii([10, 11, 12, 13, 14])
         .polarity(Polarity::Bright)
-        .radius_hint(12.0)
-        .min_score(0.15);
+        .radius_hint(12.0);
     cfg.advanced.frst.gradient_threshold = 1.0;
     cfg.advanced.frst.smoothing_factor = 0.15;
     cfg.advanced.nms.threshold = 0.01;
@@ -976,7 +968,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             preview: true,
             image: make_fixed_disk(512, 12.0),
             timing: Timing::Detect(Box::new(synthetic_config())),
-            note: Some("One radius-12 disk through detect_circles. Voting dominates because there is one proposal to score and refine.".to_string()),
+            note: Some("One radius-12 disk through detect_circles. Voting dominates because there is one proposal to refine and score.".to_string()),
         },
         Case {
             label: "Ring grid".to_string(),

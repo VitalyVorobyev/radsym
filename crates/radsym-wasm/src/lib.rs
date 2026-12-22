@@ -8,10 +8,9 @@ use wasm_bindgen::prelude::*;
 
 use radsym::diagnostics::{Colormap, response_heatmap};
 use radsym::{
-    Circle, DetectCirclesConfig, FrstConfig, GradientOperator, ImageView, Polarity,
+    DetectCirclesConfig, FrstConfig, GradientOperator, ImageView, Polarity, Proposer,
     RefinementStatus, RsdConfig, compute_gradient, detect_circles, detect_circles_with_diagnostics,
-    extract_proposals, frst_response, frst_response_fused, refine_circle, rsd_response,
-    rsd_response_fused, score_circle_support_detailed,
+    extract_proposals, frst_response, frst_response_fused, rsd_response, rsd_response_fused,
 };
 
 // ---------------------------------------------------------------------------
@@ -89,9 +88,8 @@ fn parse_colormap(name: &str) -> Result<Colormap, JsValue> {
 /// (`"Bright"`, `"Dark"`, `"Both"`; `"Sobel"`, `"Scharr"`), unlike the
 /// lowercase strings accepted by `set_polarity` / `set_gradient_operator`.
 ///
-/// The proposal algorithm (`"frst"`, `"rsd"`, ...) is not part of this config;
-/// it is an argument of `detect_circles_detailed_with`, `response_heatmap` and
-/// `extract_proposals`.
+/// `response_heatmap` and `extract_proposals` take the proposal algorithm as an
+/// argument and ignore the configured `proposer`.
 #[wasm_bindgen]
 pub fn default_config_json() -> Result<String, JsValue> {
     config_to_json(&DetectCirclesConfig::default()).map_err(|e| js_error(&e))
@@ -111,9 +109,9 @@ pub fn default_config_json() -> Result<String, JsValue> {
 /// | Method | Algorithm | Description |
 /// |--------|-----------|-------------|
 /// | `frst_response` | FRST | Multi-radius with orientation accumulator |
-/// | `frst_response_fused` | FRST (fused) | Single-pass fused FRST (~faster) |
-/// | `rsd_response` | RSD | Magnitude-only voting (~2× faster than FRST) |
-/// | `rsd_response_fused` | RSD (fused) | Single-pass fused RSD |
+/// | `frst_response_fused` | FRST (fused) | Single-pass FRST; faster, different peaks |
+/// | `rsd_response` | RSD | Magnitude-only voting |
+/// | `rsd_response_fused` | RSD (fused) | Single-pass RSD; faster, different peaks |
 ///
 /// ## Output formats
 ///
@@ -213,14 +211,8 @@ impl RadSymProcessor {
     /// Returns a `Float32Array` with stride 8:
     /// `[x, y, radius, total_score, ringness, angular_coverage, is_degenerate, status, ...]`
     ///
-    /// - `is_degenerate`: `0.0` = false, `1.0` = true.
-    /// - `status`: `0.0` = Converged, `1.0` = MaxIterations, `2.0` = Degenerate,
-    ///   `3.0` = OutOfBounds.
-    ///
-    /// The per-detection `ringness`, `angular_coverage`, and `is_degenerate`
-    /// fields are sourced from the diagnostics channel
-    /// (`detect_circles_with_diagnostics`), whose `score_breakdowns` vec is
-    /// index-aligned with the detections.
+    /// - `is_degenerate` is always `0.0`: degenerate candidates are not reported.
+    /// - `status`: `0.0` = Converged, `1.0` = MaxIterations.
     pub fn detect_circles_detailed(
         &mut self,
         pixels: &[u8],
@@ -229,41 +221,14 @@ impl RadSymProcessor {
     ) -> Result<js_sys::Float32Array, JsValue> {
         rgba_to_gray(pixels, width, height, &mut self.gray_buf)?;
         let view = ImageView::from_slice(&self.gray_buf, width, height).map_err(to_js_err)?;
-        let (detections, diagnostics) =
-            detect_circles_with_diagnostics(&view, &self.config).map_err(to_js_err)?;
-
-        let mut flat = Vec::with_capacity(detections.len() * 8);
-        for (d, breakdown) in detections.iter().zip(&diagnostics.score_breakdowns) {
-            flat.push(d.hypothesis.center.x);
-            flat.push(d.hypothesis.center.y);
-            flat.push(d.hypothesis.radius);
-            flat.push(d.score.total);
-            flat.push(breakdown.ringness);
-            flat.push(breakdown.angular_coverage);
-            flat.push(if breakdown.is_degenerate { 1.0 } else { 0.0 });
-            flat.push(status_code(d.status));
-        }
+        let flat = detect_detailed(&view, &self.config).map_err(to_js_err)?;
         Ok(js_sys::Float32Array::from(&flat[..]))
     }
 
-    /// Run detection using a specific proposal algorithm, returning detailed
-    /// per-detection info (stride 8, identical layout to
-    /// [`detect_circles_detailed`](Self::detect_circles_detailed)).
+    /// [`detect_circles_detailed`](Self::detect_circles_detailed) with a proposal
+    /// algorithm other than the configured one.
     ///
     /// `algorithm` is one of `"frst"`, `"frst_fused"`, `"rsd"`, or `"rsd_fused"`.
-    ///
-    /// - `"frst"` runs the canonical one-call pipeline
-    ///   (`detect_circles_with_diagnostics`), which measures a radius for each
-    ///   proposal within the range of `radii`.
-    /// - the other proposers compute their response, extract proposals via NMS,
-    ///   then score and refine each proposal at the configured `radius_hint`
-    ///   using the same scoring and refinement stages as the pipeline.
-    ///
-    /// All of them honor the configured region of interest and report centers in
-    /// full-frame coordinates.
-    ///
-    /// This lets an algorithm selector drive the final detection, not just the
-    /// response/proposal previews.
     pub fn detect_circles_detailed_with(
         &mut self,
         pixels: &[u8],
@@ -271,18 +236,10 @@ impl RadSymProcessor {
         height: usize,
         algorithm: &str,
     ) -> Result<js_sys::Float32Array, JsValue> {
-        if algorithm == "frst" {
-            return self.detect_circles_detailed(pixels, width, height);
-        }
-
-        let proposer = Proposer::parse(algorithm).ok_or_else(|| {
-            JsValue::from_str(&format!(
-                "unknown algorithm \"{algorithm}\": expected \"frst\", \"frst_fused\", \"rsd\", or \"rsd_fused\""
-            ))
-        })?;
+        let config = self.config.clone().proposer(parse_proposer(algorithm)?);
         rgba_to_gray(pixels, width, height, &mut self.gray_buf)?;
         let view = ImageView::from_slice(&self.gray_buf, width, height).map_err(to_js_err)?;
-        let flat = detect_with(proposer, &view, &self.config).map_err(to_js_err)?;
+        let flat = detect_detailed(&view, &config).map_err(to_js_err)?;
         Ok(js_sys::Float32Array::from(&flat[..]))
     }
 
@@ -530,14 +487,9 @@ impl RadSymProcessor {
 
     // -- ScoringConfig setters ----------------------------------------------
 
-    /// Set the number of angular samples around the annulus.
+    /// Set the number of points sampled along the circle. Default: 64.
     pub fn set_num_angular_samples(&mut self, n: usize) {
-        self.config.advanced.scoring.sampling.num_angular_samples = n;
-    }
-
-    /// Set the number of radial samples across the annulus width.
-    pub fn set_num_radial_samples(&mut self, n: usize) {
-        self.config.advanced.scoring.sampling.num_radial_samples = n;
+        self.config.advanced.scoring.num_angular_samples = n;
     }
 
     /// Set the annulus margin as a fraction of radius. Default: 0.3.
@@ -548,16 +500,6 @@ impl RadSymProcessor {
     /// Set the minimum number of gradient samples. Default: 8.
     pub fn set_min_samples(&mut self, n: usize) {
         self.config.advanced.scoring.min_samples = n;
-    }
-
-    /// Set the weight of ringness in total score. Default: 0.6.
-    pub fn set_weight_ringness(&mut self, w: f32) {
-        self.config.advanced.scoring.weight_ringness = w;
-    }
-
-    /// Set the weight of angular coverage in total score. Default: 0.4.
-    pub fn set_weight_coverage(&mut self, w: f32) {
-        self.config.advanced.scoring.weight_coverage = w;
     }
 
     // -- CircleRefineConfig setters -----------------------------------------
@@ -602,7 +544,7 @@ impl RadSymProcessor {
         self.config.radius_hint = radius;
     }
 
-    /// Set the minimum support score threshold. Default: 0.0.
+    /// Set the minimum support score threshold. Default: 0.5.
     pub fn set_min_score(&mut self, score: f32) {
         self.config.min_score = score;
     }
@@ -658,77 +600,41 @@ fn rsd_config(config: &DetectCirclesConfig) -> RsdConfig {
     rsd
 }
 
-/// Proposal generators other than the pipeline's own unfused FRST.
-#[derive(Clone, Copy, Debug)]
-enum Proposer {
-    FrstFused,
-    Rsd,
-    RsdFused,
-}
-
-impl Proposer {
-    fn parse(name: &str) -> Option<Self> {
-        match name {
-            "frst_fused" => Some(Self::FrstFused),
-            "rsd" => Some(Self::Rsd),
-            "rsd_fused" => Some(Self::RsdFused),
-            _ => None,
-        }
+fn parse_proposer(name: &str) -> Result<Proposer, JsValue> {
+    match name {
+        "frst" => Ok(Proposer::Frst),
+        "frst_fused" => Ok(Proposer::FrstFused),
+        "rsd" => Ok(Proposer::Rsd),
+        "rsd_fused" => Ok(Proposer::RsdFused),
+        _ => Err(JsValue::from_str(&format!(
+            "unknown algorithm \"{name}\": expected \"frst\", \"frst_fused\", \"rsd\", or \"rsd_fused\""
+        ))),
     }
 }
 
-/// Propose with `proposer`, then score, filter and refine each proposal, packing
-/// accepted detections into the stride-8 `detect_circles_detailed` layout.
-///
-/// Mirrors the pipeline, including config validation and the region of interest,
-/// but starts every proposal at the fixed `radius_hint`.
-fn detect_with(
-    proposer: Proposer,
+/// Run the pipeline and pack the detections into the stride-8 layout of
+/// `detect_circles_detailed`.
+fn detect_detailed(
     image: &ImageView<'_, u8>,
     config: &DetectCirclesConfig,
 ) -> radsym::Result<Vec<f32>> {
-    let advanced = &config.advanced;
-    advanced.nms.validate()?;
-    advanced.scoring.validate()?;
-    advanced.scoring.sampling.validate()?;
-    advanced.refinement.validate()?;
-
-    let (work, dx, dy) = match config.roi {
-        Some(r) => (
-            image.roi(r.x, r.y, r.width, r.height)?,
-            r.x as f32,
-            r.y as f32,
-        ),
-        None => (*image, 0.0, 0.0),
-    };
-    let gradient = compute_gradient(&work, config.gradient_operator)?;
-    let response = match proposer {
-        Proposer::FrstFused => frst_response_fused(&gradient, &frst_config(config))?,
-        Proposer::Rsd => rsd_response(&gradient, &rsd_config(config))?,
-        Proposer::RsdFused => rsd_response_fused(&gradient, &rsd_config(config))?,
-    };
-
-    let mut rows: Vec<[f32; 8]> = Vec::new();
-    for p in &extract_proposals(&response, &advanced.nms, config.polarity) {
-        let circle = Circle::new(p.seed.position, config.radius_hint);
-        let breakdown = score_circle_support_detailed(&gradient, &circle, &advanced.scoring);
-        if breakdown.is_degenerate || breakdown.total < config.min_score {
-            continue;
-        }
-        let refined = refine_circle(&gradient, &circle, &advanced.refinement)?;
-        rows.push([
-            refined.hypothesis.center.x + dx,
-            refined.hypothesis.center.y + dy,
-            refined.hypothesis.radius,
-            breakdown.total,
-            breakdown.ringness,
-            breakdown.angular_coverage,
-            if breakdown.is_degenerate { 1.0 } else { 0.0 },
-            status_code(refined.status),
-        ]);
-    }
-    rows.sort_by(|a, b| b[3].partial_cmp(&a[3]).unwrap_or(std::cmp::Ordering::Equal));
-    Ok(rows.into_iter().flatten().collect())
+    let (detections, diagnostics) = detect_circles_with_diagnostics(image, config)?;
+    Ok(detections
+        .iter()
+        .zip(&diagnostics.score_breakdowns)
+        .flat_map(|(d, breakdown)| {
+            [
+                d.hypothesis.center.x,
+                d.hypothesis.center.y,
+                d.hypothesis.radius,
+                d.score.total,
+                breakdown.ringness,
+                breakdown.angular_coverage,
+                f32::from(u8::from(breakdown.is_degenerate)),
+                status_code(d.status),
+            ]
+        })
+        .collect())
 }
 
 /// Numeric refinement status of the stride-8 detection layout.
@@ -750,7 +656,12 @@ mod tests {
 
     use super::*;
 
-    const PROPOSERS: [Proposer; 3] = [Proposer::FrstFused, Proposer::Rsd, Proposer::RsdFused];
+    const PROPOSERS: [Proposer; 4] = [
+        Proposer::Frst,
+        Proposer::FrstFused,
+        Proposer::Rsd,
+        Proposer::RsdFused,
+    ];
 
     /// Two discs of radius 10, at (40, 40) and (120, 60) in a 160x100 image.
     fn two_discs() -> Vec<u8> {
@@ -771,20 +682,19 @@ mod tests {
     fn every_proposer_honors_the_roi() {
         let data = two_discs();
         let image = ImageView::from_slice(&data, 160, 100).unwrap();
-        let mut config = DetectCirclesConfig::for_radii([9, 10, 11]).polarity(Polarity::Bright);
-        config.advanced.nms.threshold = 1.0;
+        let config = DetectCirclesConfig::for_radii([9, 10, 11]).polarity(Polarity::Bright);
         let near = |flat: &[f32], x: f32, y: f32| {
             flat.chunks(8)
                 .any(|d| (d[0] - x).hypot(d[1] - y) < 0.5 && (d[2] - 10.0).abs() < 0.5)
         };
         for proposer in PROPOSERS {
-            let all = detect_with(proposer, &image, &config).unwrap();
+            let all = detect_detailed(&image, &config.clone().proposer(proposer)).unwrap();
             assert!(
                 near(&all, 40.0, 40.0) && near(&all, 120.0, 60.0),
                 "{proposer:?}"
             );
             let cropped = config.clone().roi(radsym::Rect::new(80, 20, 80, 80));
-            let some = detect_with(proposer, &image, &cropped).unwrap();
+            let some = detect_detailed(&image, &cropped.proposer(proposer)).unwrap();
             assert!(near(&some, 120.0, 60.0), "{proposer:?}: {some:?}");
             assert!(
                 some.chunks(8).all(|d| d[0] >= 80.0),
@@ -804,7 +714,7 @@ mod tests {
         for proposer in PROPOSERS {
             for config in [&bad_refinement, &bad_nms] {
                 assert!(
-                    detect_with(proposer, &image, config).is_err(),
+                    detect_detailed(&image, &config.clone().proposer(proposer)).is_err(),
                     "{proposer:?}"
                 );
             }

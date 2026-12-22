@@ -2,6 +2,8 @@
 
 use std::f32::consts::PI;
 
+use nalgebra::Vector3;
+
 use crate::core::coords::PixelCoord;
 use crate::core::error::Result;
 use crate::core::geometry::{Circle, Ellipse};
@@ -11,16 +13,17 @@ use crate::core::scalar::Scalar;
 
 use super::circle_fit::{
     CircleFitOutcome, approximate_rectified_circle_from_image_ellipse,
-    circle_residual_and_jacobian, compare_circle_fit_quality, fit_circle_initial, min_inlier_count,
-    refine_circle_from_observations,
+    circle_residual_and_jacobian, compare_circle_fit_quality, fit_circle_initial, guard_circle,
+    min_inlier_count, refine_circle_from_observations,
 };
+use super::contour::fit_contour;
 use super::edge_profiles::{
     DEFAULT_MAX_EDGE_CANDIDATES, DEFAULT_PEAK_MIN_SEPARATION_PX, best_hypotheses,
     clamp_center_shift, edge_candidates_along_ray, infer_expected_sign,
     select_best_consistent_candidates,
 };
 use super::radial_center::{RadialCenterConfig, radial_center_refine_from_gradient};
-use super::result::RefinementStatus;
+use super::result::{RefinementStatus, Uncertainty};
 
 const RADIAL_SAMPLE_STEP: Scalar = 1.0;
 const NORMAL_SAMPLE_STEP: Scalar = 0.75;
@@ -67,6 +70,33 @@ pub struct HomographyEllipseRefineAdvanced {
     pub min_inlier_coverage: Scalar,
 }
 
+impl HomographyEllipseRefineAdvanced {
+    /// Validate configuration parameters.
+    pub fn validate(&self) -> crate::core::error::Result<()> {
+        use crate::core::validate::{count_in, in_range, positive};
+        self.radial_center.validate()?;
+        count_in(self.ray_count, 16..=4096, "ray_count must be in 16..=4096")?;
+        positive(
+            self.radial_search_inner,
+            "radial_search_inner must be finite and > 0",
+        )?;
+        in_range(
+            self.radial_search_outer,
+            self.radial_search_inner..=100.0,
+            "radial_search_outer must be in radial_search_inner..=100",
+        )?;
+        positive(
+            self.normal_search_half_width,
+            "normal_search_half_width must be finite and > 0",
+        )?;
+        in_range(
+            self.min_inlier_coverage,
+            0.0..=1.0,
+            "min_inlier_coverage must be in 0..=1",
+        )
+    }
+}
+
 impl Default for HomographyEllipseRefineAdvanced {
     fn default() -> Self {
         Self {
@@ -77,6 +107,31 @@ impl Default for HomographyEllipseRefineAdvanced {
             normal_search_half_width: 6.0,
             min_inlier_coverage: 0.45,
         }
+    }
+}
+
+impl HomographyEllipseRefineConfig {
+    /// Validate configuration parameters.
+    pub fn validate(&self) -> crate::core::error::Result<()> {
+        use crate::core::validate::{count_in, positive};
+        count_in(
+            self.max_iterations,
+            1..=1000,
+            "max_iterations must be in 1..=1000",
+        )?;
+        positive(
+            self.convergence_tol,
+            "convergence_tol must be finite and > 0",
+        )?;
+        positive(
+            self.max_center_shift_fraction,
+            "max_center_shift_fraction must be finite and > 0",
+        )?;
+        positive(
+            self.max_radius_change_fraction,
+            "max_radius_change_fraction must be finite and > 0",
+        )?;
+        self.advanced.validate()
     }
 }
 
@@ -111,6 +166,10 @@ pub struct HomographyRefinementResult {
     pub rectified_residual: Scalar,
     /// Rectified inlier sector coverage.
     pub inlier_coverage: Scalar,
+    /// Uncertainty of `rectified_circle`, in rectified units. `None` if the final
+    /// fit to the edge failed.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub uncertainty: Option<Uncertainty>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -172,7 +231,7 @@ fn collect_radial_candidates(
 ) -> Vec<Vec<ImageObservation>> {
     let gx_view = gradient.gx();
     let gy_view = gradient.gy();
-    let ray_count = config.advanced.ray_count.max(16);
+    let ray_count = config.advanced.ray_count;
     let start = config.advanced.radial_search_inner * radius;
     let stop = config.advanced.radial_search_outer * radius;
     let sigma = 0.35 * radius.max(1.0);
@@ -223,7 +282,7 @@ fn collect_normal_candidates(
 ) -> Vec<Vec<ImageObservation>> {
     let gx_view = gradient.gx();
     let gy_view = gradient.gy();
-    let ray_count = config.advanced.ray_count.max(16);
+    let ray_count = config.advanced.ray_count;
     let cos_a = image_ellipse.angle.cos();
     let sin_a = image_ellipse.angle.sin();
     let sigma = (config.advanced.normal_search_half_width * 0.5).max(1.0);
@@ -306,7 +365,7 @@ fn refine_circle_hypothesis(
     seed_circle: &Circle,
     config: &HomographyEllipseRefineConfig,
 ) -> Option<CircleHypothesisFit> {
-    let min_count = min_inlier_count(config.advanced.ray_count.max(16));
+    let min_count = min_inlier_count(config.advanced.ray_count);
     if observations.len() < min_count {
         return None;
     }
@@ -415,9 +474,10 @@ pub fn refine_ellipse_homography(
     homography: &Homography,
     config: &HomographyEllipseRefineConfig,
 ) -> Result<HomographyRefinementResult> {
+    config.validate()?;
     let seed_radius = initial_image_ellipse.mean_radius();
     let seed_center = initial_image_ellipse.center;
-    let min_count = min_inlier_count(config.advanced.ray_count.max(16));
+    let min_count = min_inlier_count(config.advanced.ray_count);
 
     let radial_center =
         radial_center_refine_from_gradient(gradient, seed_center, &config.advanced.radial_center)?;
@@ -462,6 +522,7 @@ pub fn refine_ellipse_homography(
             image_residual: 0.0,
             rectified_residual: 0.0,
             inlier_coverage: 0.0,
+            uncertainty: None,
         });
     }
 
@@ -477,6 +538,7 @@ pub fn refine_ellipse_homography(
             image_residual: 0.0,
             rectified_residual: 0.0,
             inlier_coverage: 0.0,
+            uncertainty: None,
         });
     };
 
@@ -571,15 +633,57 @@ pub fn refine_ellipse_homography(
         status = RefinementStatus::Degenerate;
     }
 
+    // A contour that is not on an edge, or that had to stop at a limit of the
+    // configuration, is not a result.
+    let mut circle = fit.fit.circle;
+    let mut uncertainty = None;
+    if status != RefinementStatus::Degenerate {
+        match fit_rectified_contour(gradient, homography, &circle, &image_ellipse) {
+            None => status = RefinementStatus::Degenerate,
+            Some((fitted, _)) if !guard_circle(&fitted, &seed_circle, config) => {
+                status = RefinementStatus::OutOfBounds;
+            }
+            Some((fitted, sigma)) => {
+                circle = fitted;
+                image_ellipse = rectified_circle_to_image_ellipse(homography, &circle)?;
+                uncertainty = Some(sigma);
+            }
+        }
+    }
+
     Ok(HomographyRefinementResult {
         image_ellipse,
-        rectified_circle: fit.fit.circle,
+        rectified_circle: circle,
         status,
         iterations,
         image_residual: image_residual_from_observations(&image_ellipse, &last_observations),
         rectified_residual: fit.fit.evaluation.objective,
         inlier_coverage: fit.fit.evaluation.coverage,
+        uncertainty,
     })
+}
+
+/// Fit the rectified circle to its whole edge in the image.
+fn fit_rectified_contour(
+    gradient: &GradientField,
+    homography: &Homography,
+    circle: &Circle,
+    image_ellipse: &Ellipse,
+) -> Option<(Circle, Uncertainty)> {
+    let to_image = homography.inverse_matrix().cast::<f64>();
+    // Rectified units per image pixel.
+    let scale = (circle.radius / image_ellipse.mean_radius()) as f64;
+    let start = Vector3::new(circle.center.x, circle.center.y, circle.radius).cast::<f64>();
+    let fit = fit_contour(gradient, start, Vector3::repeat(scale), |p, [cos, sin]| {
+        let q = to_image * Vector3::new(p[0] + p[2] * cos, p[1] + p[2] * sin, 1.0);
+        (q[2].abs() > 1e-12).then(|| [q[0] / q[2], q[1] / q[2]])
+    })?;
+    let p = fit.params.cast::<Scalar>();
+    let c = &fit.covariance;
+    Some((
+        Circle::new(PixelCoord::new(p[0], p[1]), p[2]),
+        Uncertainty::new(c.fixed_view::<2, 2>(0, 0).into_owned(), c[(2, 2)]),
+    ))
 }
 
 #[cfg(test)]

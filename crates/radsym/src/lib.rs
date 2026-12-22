@@ -6,7 +6,7 @@
 //!
 //! ## Quick start
 //!
-//! The one-call [`detect_circles`] runs the whole propose-score-refine
+//! The one-call [`detect_circles`] runs the whole propose-refine-score
 //! pipeline. Configure it with the [`DetectCirclesConfig::for_radii`] builder:
 //!
 //! ```rust
@@ -46,7 +46,7 @@
 //! assert!(!detections.is_empty());
 //! ```
 //!
-//! Power users can still drive the propose-score-refine stages directly with
+//! Power users can still drive the propose-refine-score stages directly with
 //! [`compute_gradient`], [`frst_response`], [`extract_proposals`],
 //! [`score_circle_support`], and [`refine_circle`]. To inspect why proposals
 //! were accepted or rejected, use [`detect_circles_with_diagnostics`].
@@ -66,7 +66,6 @@
 //! - `rayon` — parallel proposal voting (multi-radius, fused, multi-band);
 //!   the fused and multi-band outputs are bit-identical to the sequential build
 //! - `image-io` — load images via the `image` crate
-//! - `tracing` — structured logging
 //! - `affine` — experimental affine-aware extensions (GFRS)
 //! - `serde` — serialization support
 //! - `schemars` — `schemars::JsonSchema` for the detection config types
@@ -89,16 +88,16 @@ pub mod affine;
 
 // Re-export the most commonly used types at crate root. The root facade is
 // intentionally small: it carries the result/config/stage contract for the
-// common detect-score-refine workflow. Low-level helpers, diagnostics, pyramid
+// common propose-refine-score workflow. Low-level helpers, diagnostics, pyramid
 // tooling, and algorithm scaffolding are reached through their module paths.
 
 // Core types
 pub use crate::core::coords::PixelCoord;
 pub use crate::core::error::{RadSymError, Result};
-pub use crate::core::geometry::{Annulus, Circle, Ellipse, Rect};
+pub use crate::core::geometry::{Circle, Ellipse, Rect};
 pub use crate::core::gradient::{
-    GradientField, GradientOperator, SourcePixel, compute_gradient, compute_gradient_f32,
-    scharr_gradient, scharr_gradient_f32, sobel_gradient, sobel_gradient_f32, thin_gradient,
+    GradientField, GradientOperator, SourcePixel, compute_gradient, scharr_gradient,
+    sobel_gradient, thin_gradient,
 };
 pub use crate::core::homography::{Homography, RectifiedGrid, rectified_circle_to_image_ellipse};
 pub use crate::core::image_view::{ImageView, OwnedImage};
@@ -123,7 +122,6 @@ pub use crate::propose::rsd::{
 pub use crate::propose::seed::{Proposal, ProposalSource, SeedPoint};
 
 // Support scoring
-pub use crate::support::annulus::AnnulusSamplingConfig;
 pub use crate::support::score::{
     ScoringConfig, SupportScore, score_circle_support, score_circle_support_detailed,
     score_ellipse_support, score_ellipse_support_detailed, score_rectified_circle_support,
@@ -140,12 +138,13 @@ pub use crate::refine::homography::{
 pub use crate::refine::radial_center::{
     RadialCenterConfig, radial_center_refine, radial_center_refine_from_gradient,
 };
-pub use crate::refine::result::{RefinementResult, RefinementStatus};
+pub use crate::refine::result::{RefinementResult, RefinementStatus, Uncertainty};
 
 // Pipeline
 pub use crate::pipeline::{
-    CircleDetection, DetectCirclesAdvanced, DetectCirclesConfig, Detection, detect_circles,
-    detect_circles_with_diagnostics,
+    CircleDetection, DetectCirclesAdvanced, DetectCirclesConfig, DetectEllipsesConfig, Detection,
+    EllipseDetection, Proposer, detect_circles, detect_circles_with_diagnostics, detect_ellipses,
+    detect_ellipses_with_diagnostics,
 };
 
 // I/O (feature-gated)

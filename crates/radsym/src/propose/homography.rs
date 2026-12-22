@@ -151,6 +151,31 @@ pub struct HomographyRerankAdvanced {
     pub center_prior_sigma_fraction: Scalar,
 }
 
+impl HomographyRerankAdvanced {
+    /// Validate configuration parameters.
+    pub fn validate(&self) -> crate::core::error::Result<()> {
+        use crate::core::validate::{count_in, in_range, positive};
+        count_in(self.ray_count, 16..=4096, "ray_count must be in 16..=4096")?;
+        positive(
+            self.radial_search_inner,
+            "radial_search_inner must be finite and > 0",
+        )?;
+        in_range(
+            self.radial_search_outer,
+            self.radial_search_inner..=100.0,
+            "radial_search_outer must be in radial_search_inner..=100",
+        )?;
+        positive(
+            self.size_prior_sigma,
+            "size_prior_sigma must be finite and > 0",
+        )?;
+        positive(
+            self.center_prior_sigma_fraction,
+            "center_prior_sigma_fraction must be finite and > 0",
+        )
+    }
+}
+
 impl Default for HomographyRerankAdvanced {
     fn default() -> Self {
         Self {
@@ -160,6 +185,21 @@ impl Default for HomographyRerankAdvanced {
             size_prior_sigma: 0.22,
             center_prior_sigma_fraction: 0.45,
         }
+    }
+}
+
+impl HomographyRerankConfig {
+    /// Validate configuration parameters.
+    pub fn validate(&self) -> crate::core::error::Result<()> {
+        use crate::core::validate::{in_range, non_negative, positive};
+        positive(self.min_radius, "min_radius must be finite and > 0")?;
+        non_negative(self.max_radius, "max_radius must be finite and >= 0")?;
+        in_range(
+            self.radius_step,
+            0.1..=Scalar::MAX,
+            "radius_step must be finite and >= 0.1",
+        )?;
+        self.advanced.validate()
     }
 }
 
@@ -267,7 +307,7 @@ fn collect_radial_observations(
     radius: Scalar,
     config: &HomographyRerankConfig,
 ) -> Vec<EdgeObservation> {
-    let ray_count = config.advanced.ray_count.max(16);
+    let ray_count = config.advanced.ray_count;
     let start = config.advanced.radial_search_inner * radius;
     let stop = config.advanced.radial_search_outer * radius;
     let sigma = 0.35 * radius.max(1.0);
@@ -393,8 +433,7 @@ fn sweep_radius(
     let mut best_score = -1.0;
     let mut radius = start;
     while radius <= stop + 1e-6 {
-        let score =
-            circle_support_score(gradient, center, radius, config.advanced.ray_count.max(16));
+        let score = circle_support_score(gradient, center, radius, config.advanced.ray_count);
         if score > best_score {
             best_score = score;
             best = Circle::new(center, radius);
@@ -592,15 +631,20 @@ pub fn extract_rectified_proposals(
 }
 
 /// Rerank image-space proposals using a known image->rectified homography.
+///
+/// # Errors
+///
+/// Returns an error if `config` is invalid.
 pub fn rerank_proposals_homography(
     gradient: &GradientField,
     proposals: &[Proposal],
     homography: &Homography,
     config: &HomographyRerankConfig,
-) -> Vec<RerankedProposal> {
+) -> Result<Vec<RerankedProposal>> {
+    config.validate()?;
     let gx_view = gradient.gx();
     let gy_view = gradient.gy();
-    let ray_count = config.advanced.ray_count.max(16);
+    let ray_count = config.advanced.ray_count;
     // Edge strengths are in gradient units; relative to the strongest gradient
     // of the image the score stays in `[0, 1]` and orders the candidates at any
     // contrast and bit depth.
@@ -665,7 +709,7 @@ pub fn rerank_proposals_homography(
             .partial_cmp(&a.total_score)
             .unwrap_or(Ordering::Equal)
     });
-    reranked
+    Ok(reranked)
 }
 
 #[cfg(test)]
@@ -787,7 +831,8 @@ mod tests {
             &proposals,
             &homography,
             &HomographyRerankConfig::default(),
-        );
+        )
+        .unwrap();
         assert_eq!(reranked.len(), 2);
         let best = &reranked[0];
         let dx = best.proposal.seed.position.x - 63.0;

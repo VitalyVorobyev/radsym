@@ -31,18 +31,14 @@ pub struct NmsConfig {
 impl NmsConfig {
     /// Validate configuration parameters.
     pub fn validate(&self) -> crate::core::error::Result<()> {
-        use crate::core::error::RadSymError;
-        if self.radius == 0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "radius must be > 0",
-            });
-        }
-        if self.max_detections == 0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "max_detections must be > 0",
-            });
-        }
-        Ok(())
+        use crate::core::validate::{count_in, non_negative};
+        count_in(self.radius, 1..=65535, "radius must be in 1..=65535")?;
+        non_negative(self.threshold, "threshold must be finite and >= 0")?;
+        count_in(
+            self.max_detections,
+            1..=usize::MAX,
+            "max_detections must be > 0",
+        )
     }
 }
 

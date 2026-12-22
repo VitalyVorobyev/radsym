@@ -15,9 +15,7 @@ alternates two steps until neither moves by more than `convergence_tol`:
    interpolation. The signed average cancels noise and adds up along a concentric
    edge. If several edges are in range, the strongest one wins.
 
-On synthetic anti-aliased discs of radius 8 to 40 px with noise up to 5 gray
-levels, started up to 20% off in radius, center and radius errors stay below
-0.2 px (`crates/radsym/tests/accuracy.rs`).
+A final [contour fit](contour-fit.md) then sets the accuracy of the result.
 
 # Kasa circle fit
 

@@ -14,12 +14,12 @@
 - [Radial Center Refinement](algorithms/radial-center.md)
 - [Circle Refinement and Kasa Fit](algorithms/circle-fit.md)
 - [Ellipse Refinement](algorithms/ellipse-refine.md)
+- [Contour Fit and Accuracy](algorithms/contour-fit.md)
 - [GFRS: Generalized Fast Radial Symmetry](algorithms/gfrs.md)
 - [Homography-Aware Extensions](algorithms/homography.md)
 
 # Support Analysis
 
-- [Annulus Sampling](support/annulus-sampling.md)
 - [Support Scoring](support/scoring.md)
 
 # Internals

@@ -21,7 +21,7 @@ Primary use cases:
 radsym/
   core/         -- types, image, geometry, gradient, NMS (no algorithm deps)
   propose/      -- center voting: FRST, RSD, proposal extraction
-  support/      -- annulus sampling, coverage, scoring
+  support/      -- support scoring, radial gradient profile
   refine/       -- radial center, circle/ellipse iterative refinement
   diagnostics/  -- heatmaps, overlays (visualization only)
   affine/       -- GFRS affine-aware voting (feature-gated)
@@ -48,8 +48,8 @@ The canonical pipeline for circle detection:
 1. **Image input**: `ImageView<'_, T>` (`u8`, `u16` or `f32`) — borrowed, zero-copy, stride-aware
 2. **Gradient**: `sobel_gradient()` -> `GradientField` (gx, gy as `OwnedImage`)
 3. **Proposals**: `frst_response()` -> `OwnedImage` -> `extract_proposals()` -> `Vec<Proposal>`
-4. **Scoring**: `score_circle_support()` -> `SupportScore` (from ringness + coverage)
-5. **Refinement**: `refine_circle()` -> `RefinementResult<Circle>`
+4. **Refinement**: `refine_circle()` -> `RefinementResult<Circle>`
+5. **Scoring**: `score_circle_support()` -> `SupportScore`
 
 Each step is a pure function. No global state, no configuration singletons.
 
@@ -110,30 +110,23 @@ intersection of all such lines. Two variants:
 
 Source: Ni, Singh, Bahlmann, CVPR 2012
 
-Extends FRST by warping gradient directions through a discrete set of
-affine maps before voting. Each map produces a separate accumulator;
+Extends FRST to ellipses by voting at the offset of the ellipse center
+for each of a discrete set of affine maps. Each map produces a separate accumulator;
 the map with the strongest peak indicates the affine distortion
 (and hence the ellipse parameters). Feature-gated under `affine`.
 
 ## Support scoring
 
-The support score quantifies how strongly local image evidence supports
-a geometric hypothesis. Two components:
-
-- **Ringness** (weight 0.6): mean radial alignment of gradient vectors
-  sampled along an annulus around the hypothesis
-- **Angular coverage** (weight 0.4): fraction of angular bins with
-  well-aligned gradient evidence
-
-A score is flagged as degenerate if fewer than 8 gradient samples
-are found (empty region, edge of image).
+The support score is roughly the visible fraction of the contour: the share of
+the gradient that points coherently across it (*ringness*), times the fraction of
+the contour that carries the edge (*angular coverage*). See `support::score`.
 
 ## Testing strategy
 
 All algorithms are tested on synthetic images:
 - Anti-aliased, noisy discs and rings with known geometry (`tests/accuracy.rs`)
 - Gaussian blobs for radial center accuracy
-- Binary rings for annulus sampling and scoring
+- Rings and discs for scoring
 - Multi-target images for proposal extraction
 - Uniform images for degeneracy detection
 

@@ -99,17 +99,14 @@ All `DetectCirclesConfig` fields are exposed as flat setters:
 | `set_nms_threshold(f32)` | `0.0` | NMS minimum response |
 | `set_max_detections(usize)` | `1000` | Max detection budget |
 | `set_num_angular_samples(usize)` | `64` | Angular samples in annulus |
-| `set_num_radial_samples(usize)` | `9` | Radial samples in annulus |
 | `set_annulus_margin(f32)` | `0.3` | Annulus width fraction |
 | `set_min_samples(usize)` | `8` | Min gradient samples |
-| `set_weight_ringness(f32)` | `0.6` | Ringness weight in score |
-| `set_weight_coverage(f32)` | `0.4` | Coverage weight in score |
 | `set_max_iterations(usize)` | `10` | Max refinement iterations |
 | `set_convergence_tol(f32)` | `0.1` | Refinement convergence (px) |
 | `set_max_center_drift(f32)` | `0.5` | Max center drift as fraction of radius |
 | `set_polarity(str)` | `"both"` | `"bright"`, `"dark"`, `"both"` |
 | `set_radius_hint(f32)` | `10.0` | Initial radius hypothesis |
-| `set_min_score(f32)` | `0.0` | Minimum score threshold |
+| `set_min_score(f32)` | `0.5` | Minimum score threshold |
 | `set_gradient_operator(str)` | `"sobel"` | `"sobel"` or `"scharr"` |
 
 ### JSON configuration and schema

@@ -3,6 +3,8 @@
 //! [`RefinementResult`] wraps a refined hypothesis with convergence status
 //! and residual information.
 
+use nalgebra::Matrix2;
+
 use crate::core::scalar::Scalar;
 
 /// Status of a refinement procedure.
@@ -18,6 +20,37 @@ pub enum RefinementStatus {
     Degenerate,
     /// The refined hypothesis moved outside the valid image region.
     OutOfBounds,
+}
+
+/// How well the image determines a refined circle or ellipse.
+///
+/// Estimated from the scatter of the gradient along the contour, so it covers
+/// image noise and irregular edges. It does not cover errors common to the whole
+/// contour, such as lens distortion. On synthetic discs in white noise the sigmas
+/// are within about 20% of the actual errors.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct Uncertainty {
+    /// Covariance of the center `(x, y)`, in pixels squared.
+    pub center_covariance: Matrix2<Scalar>,
+    /// Standard deviation of the radius (the mean radius of an ellipse), in pixels.
+    pub radius_sigma: Scalar,
+}
+
+impl Uncertainty {
+    /// Standard deviation of the center along one axis, averaged over directions.
+    #[inline]
+    pub fn center_sigma(&self) -> Scalar {
+        (0.5 * self.center_covariance.trace()).sqrt()
+    }
+
+    pub(super) fn new(center: Matrix2<f64>, radius_variance: f64) -> Self {
+        Self {
+            center_covariance: center.cast(),
+            radius_sigma: radius_variance.max(0.0).sqrt() as Scalar,
+        }
+    }
 }
 
 /// Result of a local refinement procedure.
@@ -40,6 +73,10 @@ pub struct RefinementResult<H> {
     pub residual: Scalar,
     /// Number of iterations performed.
     pub iterations: usize,
+    /// Uncertainty of the hypothesis. `None` if the final fit to the edge failed
+    /// or the algorithm has none (radial center).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub uncertainty: Option<Uncertainty>,
 }
 
 impl<H> RefinementResult<H> {
@@ -62,6 +99,7 @@ mod tests {
             status: RefinementStatus::Converged,
             residual: 0.01,
             iterations: 3,
+            uncertainty: None,
         };
         assert!(result.converged());
     }
@@ -73,6 +111,7 @@ mod tests {
             status: RefinementStatus::Degenerate,
             residual: 0.0,
             iterations: 0,
+            uncertainty: None,
         };
         assert!(!result.converged());
     }

@@ -5,17 +5,19 @@
 //! radial-center method and re-estimates the radius from the peak of the mean
 //! radial gradient.
 
+use nalgebra::Vector3;
+
+use crate::core::coords::PixelCoord;
 use crate::core::error::Result;
 use crate::core::geometry::Circle;
 use crate::core::gradient::GradientField;
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
-use crate::support::annulus::AnnulusSamplingConfig;
 use crate::support::radial_profile::peak_radius;
 
-use super::radial_center::RadialCenterConfig;
+use super::contour::fit_contour;
 use super::radial_center::radial_center_in_annulus;
-use super::result::{RefinementResult, RefinementStatus};
+use super::result::{RefinementResult, RefinementStatus, Uncertainty};
 
 /// Smallest half-width of the annulus used by the center fit, in pixels: room
 /// for the edge itself (about 3 px after the gradient operator) plus an initial
@@ -50,7 +52,7 @@ pub struct CircleRefineConfig {
 
 /// Advanced tuning knobs for [`CircleRefineConfig`].
 ///
-/// These fields control annulus sampling and the radial-center sub-step. Most
+/// These fields control the radius measurement and the radial-center sub-step. Most
 /// callers should leave them at their defaults; they are split out of the
 /// stable [`CircleRefineConfig`] surface so the common config reads as user
 /// intent rather than algorithm internals.
@@ -66,28 +68,28 @@ pub struct CircleRefineAdvanced {
     /// half as wide around the current `r`.
     #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     pub annulus_margin: Scalar,
-    /// Radial center config for center refinement sub-step.
-    ///
-    /// Only `gradient_threshold` applies: the fit covers the annulus around the
-    /// circle, so `patch_radius` is ignored.
-    pub radial_center: RadialCenterConfig,
-    /// Annulus sampling config for radius estimation.
-    ///
-    /// Only `num_angular_samples` applies: the radial step is fixed at 0.5 px or
-    /// finer.
-    pub sampling: AnnulusSamplingConfig,
+    /// Minimum gradient magnitude in the center fit; must be at least 0.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 0.0)))]
+    pub gradient_threshold: Scalar,
+    /// Number of angles at which the radius is measured; 4 to 4096.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 4, max = 4096)))]
+    pub num_angular_samples: usize,
 }
 
 impl CircleRefineAdvanced {
     /// Validate advanced configuration parameters.
     pub fn validate(&self) -> crate::core::error::Result<()> {
-        use crate::core::error::RadSymError;
-        if self.annulus_margin <= 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "annulus_margin must be > 0.0",
-            });
-        }
-        Ok(())
+        use crate::core::validate::{count_in, non_negative, positive};
+        positive(self.annulus_margin, "annulus_margin must be finite and > 0")?;
+        non_negative(
+            self.gradient_threshold,
+            "gradient_threshold must be finite and >= 0",
+        )?;
+        count_in(
+            self.num_angular_samples,
+            4..=4096,
+            "num_angular_samples must be in 4..=4096",
+        )
     }
 }
 
@@ -95,8 +97,8 @@ impl Default for CircleRefineAdvanced {
     fn default() -> Self {
         Self {
             annulus_margin: 0.3,
-            radial_center: RadialCenterConfig::default(),
-            sampling: AnnulusSamplingConfig::default(),
+            gradient_threshold: 1e-4,
+            num_angular_samples: 64,
         }
     }
 }
@@ -104,24 +106,21 @@ impl Default for CircleRefineAdvanced {
 impl CircleRefineConfig {
     /// Validate configuration parameters.
     pub fn validate(&self) -> crate::core::error::Result<()> {
-        use crate::core::error::RadSymError;
-        if self.max_iterations == 0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "max_iterations must be > 0",
-            });
-        }
-        if self.convergence_tol <= 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "convergence_tol must be > 0.0",
-            });
-        }
-        if self.max_center_drift <= 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "max_center_drift must be > 0.0",
-            });
-        }
-        self.advanced.validate()?;
-        Ok(())
+        use crate::core::validate::{count_in, positive};
+        count_in(
+            self.max_iterations,
+            1..=1000,
+            "max_iterations must be in 1..=1000",
+        )?;
+        positive(
+            self.convergence_tol,
+            "convergence_tol must be finite and > 0",
+        )?;
+        positive(
+            self.max_center_drift,
+            "max_center_drift must be finite and > 0",
+        )?;
+        self.advanced.validate()
     }
 }
 
@@ -206,6 +205,7 @@ pub(crate) fn refine_circle_with_polarity(
             status,
             residual,
             iterations,
+            uncertainty: None,
         })
     };
 
@@ -219,7 +219,7 @@ pub(crate) fn refine_circle_with_polarity(
             gradient,
             center,
             ((radius - half_width).max(0.0), radius + half_width),
-            advanced.radial_center.gradient_threshold,
+            advanced.gradient_threshold,
         );
         if fit.status != RefinementStatus::Converged {
             return stopped(center, radius, fit.status, fit.residual, iter);
@@ -241,7 +241,7 @@ pub(crate) fn refine_circle_with_polarity(
             new_center,
             radius_range,
             polarity,
-            advanced.sampling.num_angular_samples,
+            advanced.num_angular_samples,
         ) else {
             let status = RefinementStatus::Degenerate;
             return stopped(center, radius, status, fit.residual, iter);
@@ -253,8 +253,19 @@ pub(crate) fn refine_circle_with_polarity(
         center = new_center;
         radius = new_radius;
         if residual < config.convergence_tol && radius_shift < config.convergence_tol {
-            let status = RefinementStatus::Converged;
-            return stopped(center, radius, status, residual, iter + 1);
+            let Some((circle, uncertainty)) =
+                fit_circle_contour(gradient, &Circle::new(center, radius))
+            else {
+                let status = RefinementStatus::Degenerate;
+                return stopped(center, radius, status, residual, iter + 1);
+            };
+            return Ok(RefinementResult {
+                hypothesis: circle,
+                status: RefinementStatus::Converged,
+                residual,
+                iterations: iter + 1,
+                uncertainty: Some(uncertainty),
+            });
         }
     }
 
@@ -262,10 +273,23 @@ pub(crate) fn refine_circle_with_polarity(
     stopped(center, radius, status, residual, config.max_iterations)
 }
 
+/// Fit the circle to its whole edge.
+fn fit_circle_contour(gradient: &GradientField, circle: &Circle) -> Option<(Circle, Uncertainty)> {
+    let start = Vector3::new(circle.center.x, circle.center.y, circle.radius).cast::<f64>();
+    let fit = fit_contour(gradient, start, Vector3::repeat(1.0), |p, [cos, sin]| {
+        Some([p[0] + p[2] * cos, p[1] + p[2] * sin])
+    })?;
+    let p = fit.params.cast::<Scalar>();
+    let c = &fit.covariance;
+    Some((
+        Circle::new(PixelCoord::new(p[0], p[1]), p[2]),
+        Uncertainty::new(c.fixed_view::<2, 2>(0, 0).into_owned(), c[(2, 2)]),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::coords::PixelCoord;
     use crate::core::gradient::sobel_gradient;
     use crate::core::image_view::ImageView;
 

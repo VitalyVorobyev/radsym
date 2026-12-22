@@ -117,7 +117,7 @@ def main() -> int:
             normal_search_half_width=4.0, min_inlier_coverage=0.55,
             max_center_shift_fraction=0.25, max_axis_ratio=1.80,
         )
-        scoring_cfg = radsym.ScoringConfig(annulus_margin=0.12, min_samples=32, weight_ringness=0.60, weight_coverage=0.40)
+        scoring_cfg = radsym.ScoringConfig(annulus_margin=0.12, min_samples=32)
 
         detections = []
         for proposal in proposals:

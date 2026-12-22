@@ -9,17 +9,25 @@
 //!
 //! ## Algorithm summary
 //!
-//! For each affine map `A` in a sampled set:
-//!   1. Transform the gradient direction `g/|g|` by `A`.
-//!   2. Compute the warped offset and vote into an accumulator.
-//!   3. Smooth and record the peak response.
+//! An affine map `G` turns a circle of radius `n` into an ellipse. For a boundary
+//! pixel of that ellipse with gradient `g`, the center lies at
 //!
-//! The map producing the strongest peak gives both the center and an
-//! estimate of the affine distortion (hence the ellipse parameters).
+//! ```text
+//! V = n * G G^T g / |G^T g|
+//! ```
+//!
+//! along or against the gradient, depending on polarity. For each `G` of a
+//! sampled set, every pixel votes at that offset, and the accumulator is
+//! smoothed. The map with the strongest peak gives the center and the ellipse
+//! ([`AffineMap::ellipse`]).
+//!
+//! The direction of `V` is that of eq. 9 of the paper. The paper votes at the
+//! fixed distance `n`; the exact distance used here lets all votes meet.
 
 use crate::core::error::Result;
 use crate::core::gradient::GradientField;
 use crate::core::image_view::OwnedImage;
+use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 
 use super::transform::AffineMap;
@@ -29,8 +37,12 @@ use super::transform::AffineMap;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct AffineFrstConfig {
-    /// Radius for voting (single radius for simplicity).
+    /// Radius of the circle that the affine maps deform, in pixels. With
+    /// [`sample_affine_maps`](super::transform::sample_affine_maps) it is the
+    /// semi-major axis of the ellipse.
     pub radius: u32,
+    /// Target polarity.
+    pub polarity: Polarity,
     /// Minimum gradient magnitude to vote.
     pub gradient_threshold: Scalar,
     /// Gaussian smoothing factor (sigma = factor * radius).
@@ -43,10 +55,43 @@ impl Default for AffineFrstConfig {
     fn default() -> Self {
         Self {
             radius: 8,
+            polarity: Polarity::Both,
             gradient_threshold: 0.0,
             smoothing_factor: 0.5,
             affine_maps: super::transform::sample_affine_maps(6, 3),
         }
+    }
+}
+
+impl AffineFrstConfig {
+    /// Validate configuration parameters.
+    pub fn validate(&self) -> Result<()> {
+        use crate::core::error::RadSymError;
+        use crate::core::validate::{count_in, non_negative, positive};
+        count_in(
+            self.radius as usize,
+            1..=65535,
+            "radius must be in 1..=65535",
+        )?;
+        non_negative(
+            self.gradient_threshold,
+            "gradient_threshold must be finite and >= 0",
+        )?;
+        positive(
+            self.smoothing_factor,
+            "smoothing_factor must be finite and > 0",
+        )?;
+        if self.affine_maps.is_empty() {
+            return Err(RadSymError::InvalidConfig {
+                reason: "affine_maps must be non-empty",
+            });
+        }
+        if self.affine_maps.iter().any(|m| m.inverse().is_none()) {
+            return Err(RadSymError::InvalidConfig {
+                reason: "affine_maps must be invertible",
+            });
+        }
+        Ok(())
     }
 }
 
@@ -66,69 +111,55 @@ pub struct AffineResponse {
     pub peak_value: Scalar,
 }
 
-/// Compute the affine FRST response for a single affine map.
+/// Compute the smoothed magnitude votes for a single affine map.
 ///
-/// Warps gradient directions by the affine map before computing the
-/// voting offset, then accumulates magnitude votes.
-pub fn affine_frst_response_single(
+/// `config.affine_maps` is ignored.
+fn affine_frst_response_single(
     gradient: &GradientField,
-    radius: u32,
     affine: &AffineMap,
-    gradient_threshold: Scalar,
-    smoothing_factor: Scalar,
+    config: &AffineFrstConfig,
 ) -> Result<OwnedImage<Scalar>> {
-    let w = gradient.width();
-    let h = gradient.height();
-    let n = radius as Scalar;
+    let (w, h) = (gradient.width(), gradient.height());
+    let n = config.radius as Scalar;
+    let AffineMap { a, b, c, d } = *affine;
 
     let mut acc = OwnedImage::<Scalar>::zeros(w, h)?;
-    let acc_data = acc.data_mut();
+    let votes = acc.data_mut();
     let gx_data = gradient.gx.data();
     let gy_data = gradient.gy.data();
-
-    let thresh_sq = gradient_threshold * gradient_threshold;
+    let thresh_sq = config.gradient_threshold * config.gradient_threshold;
 
     for y in 0..h {
         for x in 0..w {
             let idx = y * w + x;
-            let gx = gx_data[idx];
-            let gy = gy_data[idx];
+            let (gx, gy) = (gx_data[idx], gy_data[idx]);
             let mag_sq = gx * gx + gy * gy;
-
             if mag_sq < thresh_sq || mag_sq == 0.0 {
                 continue;
             }
 
-            let mag = mag_sq.sqrt();
-            let dx = gx / mag;
-            let dy = gy / mag;
+            // u = G^T g is the normal of the undeformed circle.
+            let (ux, uy) = (a * gx + c * gy, b * gx + d * gy);
+            let scale = n / ux.hypot(uy);
+            let vx = (scale * (a * ux + b * uy)).round();
+            let vy = (scale * (c * ux + d * uy)).round();
 
-            // Warp the unit gradient direction by the affine map
-            let wx = affine.a * dx + affine.b * dy;
-            let wy = affine.c * dx + affine.d * dy;
-            let wmag = (wx * wx + wy * wy).sqrt();
-            if wmag < 1e-8 {
-                continue;
+            let mut vote = |px: Scalar, py: Scalar| {
+                if px >= 0.0 && py >= 0.0 && px < w as Scalar && py < h as Scalar {
+                    votes[py as usize * w + px as usize] += mag_sq.sqrt();
+                }
+            };
+            let (px, py) = (x as Scalar, y as Scalar);
+            if config.polarity.votes_positive() {
+                vote(px + vx, py + vy);
             }
-            let wx = wx / wmag;
-            let wy = wy / wmag;
-
-            // Vote at the warped offset position
-            let px = x as i32 + (wx * n).round() as i32;
-            let py = y as i32 + (wy * n).round() as i32;
-
-            if px >= 0 && (px as usize) < w && py >= 0 && (py as usize) < h {
-                acc_data[py as usize * w + px as usize] += mag;
+            if config.polarity.votes_negative() {
+                vote(px - vx, py - vy);
             }
         }
     }
 
-    // Gaussian smoothing
-    let sigma = smoothing_factor * radius as Scalar;
-    if sigma > 0.5 {
-        crate::core::blur::gaussian_blur_inplace(&mut acc, sigma);
-    }
-
+    crate::core::blur::gaussian_blur_inplace(&mut acc, config.smoothing_factor * n);
     Ok(acc)
 }
 
@@ -136,123 +167,103 @@ pub fn affine_frst_response_single(
 ///
 /// Returns a vector of [`AffineResponse`], one per affine map, sorted
 /// by descending peak value.
+///
+/// # Errors
+///
+/// Returns an error if `config` is invalid.
 pub fn affine_frst_responses(
     gradient: &GradientField,
     config: &AffineFrstConfig,
 ) -> Result<Vec<AffineResponse>> {
+    config.validate()?;
     let mut responses = Vec::with_capacity(config.affine_maps.len());
-
     for affine in &config.affine_maps {
-        let response = affine_frst_response_single(
-            gradient,
-            config.radius,
-            affine,
-            config.gradient_threshold,
-            config.smoothing_factor,
-        )?;
-
-        let peak_value = response.data().iter().copied().fold(0.0f32, Scalar::max);
-
+        let response = affine_frst_response_single(gradient, affine, config)?;
+        let peak_value = response.data().iter().copied().fold(0.0, Scalar::max);
         responses.push(AffineResponse {
             response,
             affine_map: *affine,
             peak_value,
         });
     }
-
-    // Sort by descending peak value
-    responses.sort_by(|a, b| {
-        b.peak_value
-            .partial_cmp(&a.peak_value)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-
+    responses.sort_by(|a, b| b.peak_value.total_cmp(&a.peak_value));
     Ok(responses)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::affine::transform::sample_affine_maps;
+    use crate::core::coords::PixelCoord;
     use crate::core::gradient::sobel_gradient;
     use crate::core::image_view::ImageView;
     use crate::core::nms::{NmsConfig, non_maximum_suppression};
 
-    fn make_ellipse_image(size: usize, cx: f32, cy: f32, a: f32, b: f32, angle: f32) -> Vec<u8> {
-        let cos_a = angle.cos();
-        let sin_a = angle.sin();
-        let mut data = vec![0u8; size * size];
-        for y in 0..size {
-            for x in 0..size {
-                let dx = x as f32 - cx;
-                let dy = y as f32 - cy;
-                // Rotate to ellipse-local frame
-                let lx = dx * cos_a + dy * sin_a;
-                let ly = -dx * sin_a + dy * cos_a;
-                if (lx / a).powi(2) + (ly / b).powi(2) <= 1.0 {
-                    data[y * size + x] = 255;
+    const SIZE: usize = 128;
+
+    fn ellipse_gradient(center: (f32, f32), a: f32, b: f32, angle: f32) -> GradientField {
+        let (sin, cos) = angle.sin_cos();
+        let data: Vec<u8> = (0..SIZE * SIZE)
+            .map(|i| {
+                let (dx, dy) = ((i % SIZE) as f32 - center.0, (i / SIZE) as f32 - center.1);
+                let (lx, ly) = (dx * cos + dy * sin, dy * cos - dx * sin);
+                if (lx / a).hypot(ly / b) <= 1.0 {
+                    220
+                } else {
+                    30
                 }
-            }
-        }
-        data
+            })
+            .collect();
+        sobel_gradient(&ImageView::from_slice(&data, SIZE, SIZE).unwrap()).unwrap()
     }
 
     #[test]
-    fn affine_responses_sorted_by_peak() {
-        let size = 80;
-        let data = make_ellipse_image(size, 40.0, 40.0, 12.0, 8.0, 0.3);
-        let image = ImageView::from_slice(&data, size, size).unwrap();
-        let grad = sobel_gradient(&image).unwrap();
+    fn recovers_a_known_ellipse() {
+        let center = (61.0, 66.0);
+        for step in 0..6 {
+            let angle = std::f32::consts::PI * step as f32 / 6.0;
+            let gradient = ellipse_gradient(center, 24.0, 12.0, angle);
+            let config = AffineFrstConfig {
+                radius: 24,
+                polarity: Polarity::Bright,
+                smoothing_factor: 0.1,
+                ..AffineFrstConfig::default()
+            };
+            let responses = affine_frst_responses(&gradient, &config).unwrap();
+            assert!(
+                responses
+                    .windows(2)
+                    .all(|r| r[0].peak_value >= r[1].peak_value)
+            );
 
-        let config = AffineFrstConfig {
-            radius: 10,
-            affine_maps: super::super::transform::sample_affine_maps(4, 2),
-            ..AffineFrstConfig::default()
-        };
+            let best = &responses[0];
+            let peak = non_maximum_suppression(&best.response.view(), &NmsConfig::default())[0];
+            let (dx, dy) = (peak.position.x - center.0, peak.position.y - center.1);
+            assert!(dx.hypot(dy) <= 1.0, "angle {angle}: off by ({dx}, {dy})");
 
-        let responses = affine_frst_responses(&grad, &config).unwrap();
-
-        assert_eq!(responses.len(), 8);
-        // Should be sorted by descending peak
-        for pair in responses.windows(2) {
-            assert!(pair[0].peak_value >= pair[1].peak_value);
+            let found = best.affine_map.ellipse(PixelCoord::new(0.0, 0.0), 24.0);
+            let turn = (found.angle - angle).rem_euclid(std::f32::consts::PI);
+            assert!((found.semi_minor - 12.0).abs() < 0.01, "{found:?}");
+            assert!(
+                turn.min(std::f32::consts::PI - turn) < 0.01,
+                "angle {angle}: {found:?}"
+            );
         }
     }
 
     #[test]
-    fn best_affine_finds_ellipse_center() {
-        let size = 80;
-        let cx = 40.0;
-        let cy = 40.0;
-        let data = make_ellipse_image(size, cx, cy, 12.0, 8.0, 0.0);
-        let image = ImageView::from_slice(&data, size, size).unwrap();
-        let grad = sobel_gradient(&image).unwrap();
-
-        let config = AffineFrstConfig {
-            radius: 10,
-            ..AffineFrstConfig::default()
+    fn polarity_selects_the_target() {
+        let gradient = ellipse_gradient((61.0, 66.0), 24.0, 12.0, 0.0);
+        let peak = |polarity| {
+            let config = AffineFrstConfig {
+                radius: 24,
+                polarity,
+                smoothing_factor: 0.1,
+                affine_maps: sample_affine_maps(1, 2),
+                ..AffineFrstConfig::default()
+            };
+            affine_frst_responses(&gradient, &config).unwrap()[0].peak_value
         };
-
-        let responses = affine_frst_responses(&grad, &config).unwrap();
-        assert!(!responses.is_empty());
-
-        // The best response should have a peak near the ellipse center
-        let best = &responses[0];
-        let peaks = non_maximum_suppression(
-            &best.response.view(),
-            &NmsConfig {
-                radius: 5,
-                threshold: 0.0,
-                max_detections: 1,
-            },
-        );
-
-        assert!(!peaks.is_empty(), "should find a peak");
-        let err = ((peaks[0].position.x - cx).powi(2) + (peaks[0].position.y - cy).powi(2)).sqrt();
-        assert!(
-            err < 8.0,
-            "peak at ({}, {}) too far from center ({cx}, {cy}), error={err}",
-            peaks[0].position.x,
-            peaks[0].position.y
-        );
+        assert!(peak(Polarity::Bright) > 3.0 * peak(Polarity::Dark));
     }
 }

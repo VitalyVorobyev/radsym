@@ -35,6 +35,8 @@ maturin develop --release --manifest-path crates/radsym-py/Cargo.toml
 - A `Detection` from the one-call `detect_circles` pipeline exposes its
   headline support score directly as a `float` via `Detection.score` — it is
   the `total` only, not a structured object.
+- `Detection` and the refinement results have an `uncertainty` with
+  `center_covariance`, `center_sigma` and `radius_sigma` in pixels.
 
 ## Examples
 

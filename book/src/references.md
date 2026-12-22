@@ -17,3 +17,7 @@
 8. Wells, W.M. "Efficient synthesis of Gaussian filters by cascaded uniform filters." *IEEE Transactions on Pattern Analysis and Machine Intelligence* **8**(2), 234--239 (1986). doi:[10.1109/TPAMI.1986.4767776](https://doi.org/10.1109/TPAMI.1986.4767776)
 
 9. Canny, J. "A computational approach to edge detection." *IEEE Transactions on Pattern Analysis and Machine Intelligence* **8**(6), 679--698 (1986). doi:[10.1109/TPAMI.1986.4767851](https://doi.org/10.1109/TPAMI.1986.4767851)
+
+10. Bouma, H., Vilanova, A., van Vliet, L.J., Gerritsen, F.A. "Correction for the dislocation of curved surfaces caused by the PSF in 2D and 3D CT images." *IEEE Transactions on Pattern Analysis and Machine Intelligence* **27**(9), 1501--1507 (2005). doi:[10.1109/TPAMI.2005.174](https://doi.org/10.1109/TPAMI.2005.174)
+
+11. Newey, W.K. and West, K.D. "A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix." *Econometrica* **55**(3), 703--708 (1987). doi:[10.2307/1913610](https://doi.org/10.2307/1913610)

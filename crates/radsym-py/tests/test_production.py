@@ -122,3 +122,54 @@ def test_refinement_options_are_applied():
     assert radsym.refine_circle(gradient, seed, tight).status == "out_of_bounds"
     with pytest.raises(ValueError):
         radsym.refine_circle(gradient, seed, radsym.CircleRefineConfig(max_center_drift=0.0))
+
+
+@pytest.mark.parametrize("proposer", ["frst", "frst_fused", "rsd", "rsd_fused"])
+def test_every_proposer_finds_the_disc_once(proposer):
+    y, x = np.mgrid[:96, :96]
+    image = np.where(np.hypot(x - 40, y - 52) <= 12, 200, 30).astype(np.uint8)
+    config = radsym.DetectCirclesConfig(
+        radii=[10, 12, 14], polarity="bright", proposer=proposer
+    )
+    (found,) = radsym.detect_circles(image, config)
+    assert np.hypot(found.hypothesis.center[0] - 40, found.hypothesis.center[1] - 52) < 0.3
+
+
+def test_unknown_proposer_is_rejected():
+    with pytest.raises(ValueError, match="proposer"):
+        radsym.DetectCirclesConfig(proposer="hough")
+
+
+def test_uncertainty_grows_with_noise():
+    y, x = np.mgrid[:96, :96]
+    disc = 60 + 100 * np.clip(20.5 - np.hypot(x - 47.3, y - 48.6), 0, 1)
+    config = radsym.DetectCirclesConfig(radii=[18, 20, 22], polarity="bright")
+    sigmas = []
+    for noise in (2, 15):
+        image = disc + np.random.default_rng(1).normal(0, noise, disc.shape)
+        (found,) = radsym.detect_circles(np.clip(image, 0, 255).astype(np.uint8), config)
+        uncertainty = found.uncertainty
+        (cxx, cxy), (cyx, cyy) = uncertainty.center_covariance
+        assert cxy == cyx and cxx > 0 and cyy > 0
+        assert uncertainty.radius_sigma > 0
+        sigmas.append(uncertainty.center_sigma)
+    # 7.5 times the noise; pixelation adds to the smaller sigma.
+    assert 3 < sigmas[1] / sigmas[0] < 7.5
+
+
+def test_detect_ellipses_finds_a_tilted_circle():
+    y, x = np.mgrid[:120, :120]
+    dx, dy = x - 61.3, y - 57.8
+    cos, sin = np.cos(0.6), np.sin(0.6)
+    distance = np.hypot((dx * cos + dy * sin) / 24, (dy * cos - dx * sin) / 14)
+    image = np.where(distance <= 1, 180, 50).astype(np.uint8)
+    config = radsym.DetectCirclesConfig(radii=list(range(12, 25)), polarity="bright")
+    (found,) = radsym.detect_ellipses(image, config)
+    ellipse = found.hypothesis
+    assert np.hypot(ellipse.center[0] - 61.3, ellipse.center[1] - 57.8) < 0.1
+    assert abs(ellipse.semi_major - 24) < 0.2 and abs(ellipse.semi_minor - 14) < 0.2
+    assert abs(ellipse.angle - 0.6) < 0.02
+    assert found.score > 0.9 and found.uncertainty.radius_sigma < 0.1
+    # The axis ratio is 1.7.
+    limited = radsym.EllipseRefineConfig(max_axis_ratio=1.4)
+    assert radsym.detect_ellipses(image, config, limited) == []

@@ -45,23 +45,38 @@ fn gradient_from_any(
     }
 }
 
+enum DetectorConfig {
+    Circles(radsym::DetectCirclesConfig),
+    Ellipses(radsym::DetectEllipsesConfig),
+}
+
+enum Detections {
+    Circles(Vec<radsym::CircleDetection>),
+    Ellipses(Vec<radsym::EllipseDetection>),
+}
+
 /// Run the full detection pipeline on a numpy array of dtype uint8/uint16/float32,
 /// releasing the GIL during the compute.
-fn detect_circles_from_any(
+fn detect_from_any(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
-    cfg: &radsym::DetectCirclesConfig,
-) -> PyResult<Vec<PyDetection>> {
+    cfg: &DetectorConfig,
+) -> PyResult<Detections> {
     fn run<T: numpy::Element + radsym::SourcePixel>(
         py: Python<'_>,
         arr: &PyReadonlyArray2<T>,
-        cfg: &radsym::DetectCirclesConfig,
-    ) -> PyResult<Vec<PyDetection>> {
+        cfg: &DetectorConfig,
+    ) -> PyResult<Detections> {
         let owned = numpy_to_owned(arr)?;
-        let dets = py
-            .detach(|| radsym::detect_circles(&owned.view(), cfg))
-            .map_err(to_pyerr)?;
-        Ok(dets.into_iter().map(|d| PyDetection { inner: d }).collect())
+        py.detach(|| match cfg {
+            DetectorConfig::Circles(cfg) => {
+                radsym::detect_circles(&owned.view(), cfg).map(Detections::Circles)
+            }
+            DetectorConfig::Ellipses(cfg) => {
+                radsym::detect_ellipses(&owned.view(), cfg).map(Detections::Ellipses)
+            }
+        })
+        .map_err(to_pyerr)
     }
     if let Ok(arr) = image.extract::<PyReadonlyArray2<u8>>() {
         run(py, &arr, cfg)
@@ -313,9 +328,9 @@ fn rerank_proposals_homography_py(
         .into_iter()
         .map(|proposal| proposal.inner.clone())
         .collect::<Vec<_>>();
-    let reranked = py.detach(|| {
-        radsym::rerank_proposals_homography(gradient, &rust_proposals, homography, &cfg)
-    });
+    let reranked = py
+        .detach(|| radsym::rerank_proposals_homography(gradient, &rust_proposals, homography, &cfg))
+        .map_err(to_pyerr)?;
     Ok(reranked
         .into_iter()
         .map(|proposal| PyRerankedProposal { inner: proposal })
@@ -431,6 +446,7 @@ fn refine_circle_py(
         status: result.status,
         residual: result.residual,
         iterations: result.iterations,
+        uncertainty: result.uncertainty,
     })
 }
 
@@ -462,6 +478,7 @@ fn refine_ellipse_py(
         status: result.status,
         residual: result.residual,
         iterations: result.iterations,
+        uncertainty: result.uncertainty,
     })
 }
 
@@ -537,13 +554,13 @@ fn radial_center_refine_py(
 // Pipeline
 // ---------------------------------------------------------------------------
 
-/// Detect circles in a grayscale image using the full propose-score-refine pipeline.
+/// Detect circles in a grayscale image using the full propose-refine-score pipeline.
 ///
 /// This is a one-call convenience wrapper that runs:
-/// 1. Sobel gradient computation
-/// 2. FRST voting and NMS proposal extraction
-/// 3. Support scoring and filtering
-/// 4. Iterative circle refinement
+/// 1. Gradient computation
+/// 2. Center voting and NMS proposal extraction
+/// 3. Circle refinement
+/// 4. Support scoring, filtering and removal of duplicates
 ///
 /// Args:
 ///     image: 2D numpy array (uint8/uint16/float32, H x W) representing a
@@ -564,7 +581,53 @@ fn detect_circles_py(
     config: Option<&PyDetectCirclesConfig>,
 ) -> PyResult<Vec<PyDetection>> {
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    detect_circles_from_any(py, image, &cfg)
+    match detect_from_any(py, image, &DetectorConfig::Circles(cfg))? {
+        Detections::Circles(found) => Ok(found
+            .into_iter()
+            .map(|inner| PyDetection { inner })
+            .collect()),
+        Detections::Ellipses(_) => unreachable!("circles were requested"),
+    }
+}
+
+/// Detect ellipses, such as circles seen at an angle.
+///
+/// The same pipeline as ``detect_circles``, but every proposal is refined and
+/// scored as an ellipse.
+///
+/// Args:
+///     image: 2D numpy array (uint8/uint16/float32, H x W).
+///     config: Optional DetectCirclesConfig. ``radii`` and ``radius_hint`` are mean
+///         radii of the ellipses; its circle refinement settings are not used.
+///     refinement: Optional EllipseRefineConfig, including the largest accepted
+///         axis ratio.
+///
+/// Returns:
+///     list[EllipseDetection]: Detections sorted by descending support score.
+///
+/// Raises:
+///     ValueError: if the image is empty, not 2-D, an unsupported
+///         dtype, or a config is invalid.
+#[pyfunction]
+#[pyo3(name = "detect_ellipses", signature = (image, config=None, refinement=None))]
+fn detect_ellipses_py(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    config: Option<&PyDetectCirclesConfig>,
+    refinement: Option<&PyEllipseRefineConfig>,
+) -> PyResult<Vec<PyEllipseDetection>> {
+    let mut cfg =
+        radsym::DetectEllipsesConfig::from(config.map(|c| c.inner.clone()).unwrap_or_default());
+    if let Some(refinement) = refinement {
+        cfg.refinement = refinement.inner.clone();
+    }
+    match detect_from_any(py, image, &DetectorConfig::Ellipses(cfg))? {
+        Detections::Ellipses(found) => Ok(found
+            .into_iter()
+            .map(|inner| PyEllipseDetection { inner })
+            .collect()),
+        Detections::Circles(_) => unreachable!("ellipses were requested"),
+    }
 }
 
 /// Greedily suppress proposals that are closer than `min_distance`.
@@ -744,6 +807,8 @@ fn radsym_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyHomographyRefinementResult>()?;
     m.add_class::<PyPointRefinementResult>()?;
     m.add_class::<PyDetection>()?;
+    m.add_class::<PyEllipseDetection>()?;
+    m.add_class::<PyUncertainty>()?;
 
     // Opaque handles
     m.add_class::<PyGradientField>()?;
@@ -765,6 +830,7 @@ fn radsym_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(extract_rectified_proposals_py, m)?)?;
     m.add_function(wrap_pyfunction!(rerank_proposals_homography_py, m)?)?;
     m.add_function(wrap_pyfunction!(detect_circles_py, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_ellipses_py, m)?)?;
     m.add_function(wrap_pyfunction!(suppress_proposals_by_distance_py, m)?)?;
     m.add_function(wrap_pyfunction!(score_circle_support_py, m)?)?;
     m.add_function(wrap_pyfunction!(score_ellipse_support_py, m)?)?;

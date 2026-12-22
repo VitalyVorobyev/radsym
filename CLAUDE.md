@@ -32,7 +32,7 @@ Workspace with three crates plus a dev-tooling `xtask`:
                      homography, circle fitting (Kåsa)
 - `propose/`      — FRST, RSD, center voting, proposal extraction,
                      homography-aware FRST and reranking
-- `support/`      — annulus sampling, coverage analysis, evidence types, scoring
+- `support/`      — support scoring, radial gradient profile
 - `refine/`       — Parthasarathy radial center, circle/ellipse refinement,
                      homography-aware ellipse refinement
 - `affine/`       — (feature-gated) affine-aware extensions (GFRS)
@@ -52,7 +52,6 @@ rightward, y increases downward. `PixelCoord = nalgebra::Point2<f32>`.
 - `default = []` (no default features)
 - `rayon` — parallel execution
 - `image-io` — file I/O via `image` crate
-- `tracing` — structured logging
 - `affine` — experimental affine-aware extensions
 - `serde` — serialization for configs/results
 - `schemars` — `JsonSchema` for the detection config types (implies `serde`);

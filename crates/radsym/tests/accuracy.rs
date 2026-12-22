@@ -8,85 +8,22 @@
 use radsym::{
     Circle, CircleRefineConfig, DetectCirclesConfig, Ellipse, EllipseRefineConfig, FrstConfig,
     Homography, HomographyEllipseRefineConfig, HomographyRerankConfig, ImageView, NmsConfig,
-    PixelCoord, Polarity, RefinementStatus, detect_circles, extract_proposals, frst_response,
-    refine_circle, refine_ellipse, refine_ellipse_homography, rerank_proposals_homography,
-    sobel_gradient,
+    PixelCoord, Polarity, Proposer, RefinementStatus, detect_circles, detect_ellipses,
+    extract_proposals, frst_response, refine_circle, refine_ellipse, refine_ellipse_homography,
+    rerank_proposals_homography, sobel_gradient,
 };
 
-/// Deterministic Gaussian noise (xorshift + Box-Muller).
-struct Noise(u32);
+#[path = "support/scene.rs"]
+mod scene;
 
-impl Noise {
-    fn uniform(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 8) as f32 / (1u32 << 24) as f32
-    }
+use scene::{Noise, Scene};
 
-    fn gaussian(&mut self) -> f32 {
-        let u = self.uniform().max(1e-7);
-        let v = self.uniform();
-        (-2.0 * u.ln()).sqrt() * (2.0 * std::f32::consts::PI * v).cos()
-    }
-}
-
-const BACKGROUND: f32 = 60.0;
-
-struct Scene {
-    w: usize,
-    h: usize,
-    data: Vec<f32>,
-}
-
-impl Scene {
-    fn new(w: usize, h: usize) -> Self {
-        Self {
-            w,
-            h,
-            data: vec![BACKGROUND; w * h],
-        }
-    }
-
-    /// Paint a disc of the given grey level, 8x8 supersampled at its rim.
-    fn disc(mut self, cx: f32, cy: f32, r: f32, level: f32) -> Self {
-        const SS: usize = 8;
-        let lo = |c: f32| (c - r - 2.0).max(0.0) as usize;
-        let hi = |c: f32, n: usize| ((c + r + 3.0) as usize).min(n);
-        for y in lo(cy)..hi(cy, self.h) {
-            for x in lo(cx)..hi(cx, self.w) {
-                let mut inside = 0;
-                for sy in 0..SS {
-                    for sx in 0..SS {
-                        let off = |s: usize| (s as f32 + 0.5) / SS as f32 - 0.5;
-                        let dx = x as f32 + off(sx) - cx;
-                        let dy = y as f32 + off(sy) - cy;
-                        inside += usize::from(dx * dx + dy * dy <= r * r);
-                    }
-                }
-                let cover = inside as f32 / (SS * SS) as f32;
-                let px = &mut self.data[y * self.w + x];
-                *px += cover * (level - *px);
-            }
-        }
-        self
-    }
-
-    fn render(&self, sigma: f32, seed: u32) -> Vec<u8> {
-        let mut noise = Noise(seed.wrapping_mul(0x9e37_79b9) | 1);
-        self.data
-            .iter()
-            .map(|&v| {
-                let n = if sigma > 0.0 {
-                    sigma * noise.gaussian()
-                } else {
-                    0.0
-                };
-                (v + n).round().clamp(0.0, 255.0) as u8
-            })
-            .collect()
-    }
-}
+const PROPOSERS: [Proposer; 4] = [
+    Proposer::Frst,
+    Proposer::FrstFused,
+    Proposer::Rsd,
+    Proposer::RsdFused,
+];
 
 fn dist(a: PixelCoord, x: f32, y: f32) -> f32 {
     ((a.x - x).powi(2) + (a.y - y).powi(2)).sqrt()
@@ -301,7 +238,8 @@ fn rerank_scores_do_not_saturate() {
         &proposals,
         &Homography::identity(),
         &HomographyRerankConfig::default(),
-    );
+    )
+    .unwrap();
     assert!(ranked.len() > centres.len());
     assert!(ranked.iter().all(|r| r.total_score < 1.0));
     for r in &ranked[..centres.len()] {
@@ -352,9 +290,234 @@ fn ringgrid_circles_are_refined() {
             radius.push((hit.hypothesis.radius - true_radius).abs());
         }
         let (raw, refined, radius) = (median(raw), median(refined), median(radius));
+        println!(
+            "{label}: center {refined:.3}, radius {radius:.3}, {} found",
+            found.len()
+        );
         assert!(
-            refined < 0.45 && refined < raw && radius < 0.2,
+            refined < 0.3 && refined < raw && radius < 0.2,
             "{label}: median error raw {raw} refined {refined} radius {radius}"
         );
+    }
+}
+
+/// Refined circles found in pure noise stay below the default `min_score`.
+/// Smaller radii are left out: noise does contain blobs of a few pixels.
+#[test]
+fn noise_gives_no_detections() {
+    for proposer in PROPOSERS {
+        for seed in 1..=6 {
+            let data = Scene::new(192, 192).render(10.0, seed);
+            let image = ImageView::from_slice(&data, 192, 192).unwrap();
+            let config = DetectCirclesConfig::for_radii([6, 8, 10, 14, 20]).proposer(proposer);
+            let (found, diagnostics) =
+                radsym::detect_circles_with_diagnostics(&image, &config).unwrap();
+            assert!(!diagnostics.proposals.is_empty());
+            assert!(found.is_empty(), "{proposer:?}, seed {seed}: {found:?}");
+        }
+    }
+}
+
+/// Every proposer finds each target once, and only targets of its polarity.
+#[test]
+fn each_target_is_detected_once() {
+    let discs = [(40.3, 41.7, 9.0), (110.6, 44.2, 14.0), (72.8, 118.1, 20.0)];
+    let mut scene = Scene::new(160, 160);
+    for (x, y, r) in discs {
+        scene = scene.disc(x, y, r, 180.0);
+    }
+    let data = scene.disc(130.0, 125.0, 12.0, 20.0).render(4.0, 3);
+    let image = ImageView::from_slice(&data, 160, 160).unwrap();
+    for proposer in PROPOSERS {
+        let config = DetectCirclesConfig::for_radii([9, 14, 20])
+            .polarity(Polarity::Bright)
+            .proposer(proposer);
+        let found = detect_circles(&image, &config).unwrap();
+        assert_eq!(found.len(), discs.len(), "{proposer:?}: {found:#?}");
+        for (x, y, r) in discs {
+            assert!(
+                found.iter().any(|d| dist(d.hypothesis.center, x, y) < 0.3
+                    && (d.hypothesis.radius - r).abs() < 0.3),
+                "{proposer:?}: nothing at ({x}, {y})"
+            );
+        }
+    }
+}
+
+/// Refinement error in pixels: center, then the larger axis error.
+fn ellipse_error(found: &Ellipse, truth: &Ellipse) -> (f32, f32) {
+    (
+        dist(found.center, truth.center.x, truth.center.y),
+        (found.semi_major - truth.semi_major)
+            .abs()
+            .max((found.semi_minor - truth.semi_minor).abs()),
+    )
+}
+
+/// All three refiners locate a clean edge to a few hundredths of a pixel, at any
+/// subpixel position and whatever the blur.
+#[test]
+fn refinement_is_accurate_to_hundredths_of_a_pixel() {
+    let size = 100;
+    let mut rng = Noise::new(5);
+    for blur in [0.0f32, 0.7, 2.0] {
+        for trial in 0..12 {
+            let at = PixelCoord::new(50.0 + rng.uniform(), 50.0 + rng.uniform());
+            let disc = Ellipse::new(at, 20.0, 20.0, 0.0);
+            let tilted = Ellipse::new(at, 22.0, 15.0, 0.25 * trial as f32);
+            for truth in [disc, tilted] {
+                let data = Scene::new(size, size)
+                    .ellipse(&truth, 160.0)
+                    .blur(blur)
+                    .render(0.0, 1);
+                let grad =
+                    sobel_gradient(&ImageView::from_slice(&data, size, size).unwrap()).unwrap();
+                let r = truth.mean_radius();
+                let seed = Circle::new(PixelCoord::new(at.x + 0.8, at.y - 0.6), 1.05 * r);
+                let ellipse =
+                    refine_ellipse(&grad, &seed.into(), &EllipseRefineConfig::default()).unwrap();
+                let mut found = vec![ellipse.hypothesis];
+                if truth.semi_major == truth.semi_minor {
+                    let circle =
+                        refine_circle(&grad, &seed, &CircleRefineConfig::default()).unwrap();
+                    let rectified = refine_ellipse_homography(
+                        &grad,
+                        &seed.into(),
+                        &Homography::identity(),
+                        &HomographyEllipseRefineConfig::default(),
+                    )
+                    .unwrap();
+                    found.extend([circle.hypothesis.into(), rectified.image_ellipse]);
+                }
+                for e in found {
+                    let (center, axes) = ellipse_error(&e, &truth);
+                    assert!(
+                        center < 0.03 && axes < 0.05,
+                        "blur {blur}, {truth:?}: center {center:.3}, axes {axes:.3}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Half of the edge is hidden, or another object nearly touches it. The visible
+/// edge still determines the circle.
+#[test]
+fn occlusion_and_neighbours_do_not_bias_the_circle() {
+    let size = 120;
+    let truth = Circle::new(PixelCoord::new(60.3, 59.6), 20.0);
+    let disc = || Scene::new(size, size).disc(truth.center.x, truth.center.y, truth.radius, 160.0);
+    let mut half = disc();
+    for y in 0..size {
+        for x in 0..60 {
+            half.data[y * size + x] = 110.0;
+        }
+    }
+    let crowded = disc().disc(60.3 + 41.0 + 3.0, 59.6, 21.0, 200.0);
+    for (name, scene, tolerance) in [("half", half, 0.3), ("crowded", crowded, 0.1)] {
+        let data = scene.blur(0.7).render(2.0, 3);
+        let grad = sobel_gradient(&ImageView::from_slice(&data, size, size).unwrap()).unwrap();
+        let seed = Circle::new(PixelCoord::new(61.0, 59.0), 20.5);
+        let res = refine_circle(&grad, &seed, &CircleRefineConfig::default()).unwrap();
+        let (center, axes) = ellipse_error(&res.hypothesis.into(), &truth.into());
+        println!(
+            "{name}: center {center:.3}, radius {axes:.3}, {:?}",
+            res.status
+        );
+        assert!(
+            center < tolerance && axes < tolerance,
+            "{name}: {center} {axes} {:?}",
+            res.status
+        );
+    }
+}
+
+/// The reported uncertainty matches the actual errors: squared errors divided by
+/// their predicted variance average to about 1.
+#[test]
+fn uncertainty_predicts_the_error() {
+    let size = 100;
+    for (noise, r) in [(5.0f32, 8.0f32), (5.0, 12.0), (15.0, 25.0)] {
+        let mut sums = [0.0f32; 4];
+        let trials = 150;
+        for seed in 0..trials {
+            let mut rng = Noise::new(seed + 1);
+            (0..16).for_each(|_| {
+                rng.uniform();
+            });
+            let at = PixelCoord::new(49.5 + rng.uniform(), 49.5 + rng.uniform());
+            let data = Scene::new(size, size)
+                .disc(at.x, at.y, r, 160.0)
+                .blur(0.7)
+                .render(noise, seed + 1);
+            let grad = sobel_gradient(&ImageView::from_slice(&data, size, size).unwrap()).unwrap();
+            let seed = Circle::new(PixelCoord::new(at.x + 0.5, at.y), r);
+            let circle = refine_circle(&grad, &seed, &CircleRefineConfig::default()).unwrap();
+            let ellipse =
+                refine_ellipse(&grad, &seed.into(), &EllipseRefineConfig::default()).unwrap();
+            for (k, (c, radius, u)) in [
+                (
+                    circle.hypothesis.center,
+                    circle.hypothesis.radius,
+                    circle.uncertainty,
+                ),
+                (
+                    ellipse.hypothesis.center,
+                    ellipse.hypothesis.mean_radius(),
+                    ellipse.uncertainty,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let u = u.unwrap();
+                let d = c - at;
+                let inverse = u.center_covariance.try_inverse().unwrap();
+                sums[2 * k] += (d.transpose() * inverse * d)[0] / 2.0;
+                sums[2 * k + 1] += ((radius - r) / u.radius_sigma).powi(2);
+            }
+        }
+        let ratios = sums.map(|s| s / trials as f32);
+        println!("noise {noise}, radius {r}: {ratios:.2?}");
+        assert!(
+            ratios.iter().all(|r| (0.65..1.6).contains(r)),
+            "noise {noise}, radius {r}: {ratios:?}"
+        );
+    }
+}
+
+/// Circles seen at an angle are found, exactly once and accurately, up to the
+/// configured axis ratio. Beyond it they are rejected, not misreported.
+#[test]
+fn tilted_circles_are_detected_as_ellipses() {
+    let size = 140;
+    for ratio in [1.0f32, 0.8, 0.6, 0.45, 0.35] {
+        for seed in 1..=15 {
+            let mut rng = Noise::new(seed);
+            (0..16).for_each(|_| {
+                rng.uniform();
+            });
+            let a = 16.0 + 10.0 * rng.uniform();
+            let center = PixelCoord::new(70.0 + rng.uniform(), 70.0 + rng.uniform());
+            let truth = Ellipse::new(center, a, ratio * a, 3.0 * rng.uniform());
+            let data = Scene::new(size, size)
+                .ellipse(&truth, 140.0)
+                .blur(0.7)
+                .render(4.0, seed);
+            let image = ImageView::from_slice(&data, size, size).unwrap();
+            let search = DetectCirclesConfig::for_radii(10..=27).polarity(Polarity::Bright);
+            let found = detect_ellipses(&image, &search.into()).unwrap();
+            if ratio < 0.4 {
+                assert!(found.is_empty(), "ratio {ratio}, seed {seed}: {found:?}");
+                continue;
+            }
+            assert_eq!(found.len(), 1, "ratio {ratio}, seed {seed}: {found:?}");
+            let (center, axes) = ellipse_error(&found[0].hypothesis, &truth);
+            assert!(
+                center < 0.1 && axes < 0.15,
+                "ratio {ratio}, seed {seed}: center {center:.3}, axes {axes:.3}"
+            );
+        }
     }
 }
