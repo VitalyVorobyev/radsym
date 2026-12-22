@@ -6,45 +6,41 @@ GFRS extends [FRST](frst.md) to detect elliptical symmetry under affine
 distortion. When a circular target is viewed under perspective, it projects to
 an ellipse. Standard FRST misses such targets because gradient directions no
 longer converge to a single center at a single radius. GFRS recovers the
-detection by warping gradient directions through a set of affine maps before
-voting.
-
-> **Experimental, and known to be wrong.** The current vote offset has a fixed
-> length, so the votes of an elongated ellipse do not meet in its center. Use it
-> for experiments only; the fix is planned for 0.6.0.
+detection by voting for the center of an ellipse instead, for a set of affine
+maps.
 
 ## Algorithm
 
-For a sampled set of 2D affine transformations $\{A_k\}$:
+An affine map $G$ turns a circle of radius $n$ into an ellipse. For a boundary
+pixel of that ellipse with gradient $\mathbf{g}$, the center lies at
 
-1. At each pixel $p$ with gradient direction $\hat{\mathbf{g}}(p)$, compute the
-   warped direction $A_k\, \hat{\mathbf{g}}(p)$.
-2. Compute the affected pixel offset using the warped direction and vote into a
-   per-map accumulator.
-3. Smooth each accumulator and record its peak response.
+$$V = n\,\frac{G G^\top \mathbf{g}}{\lVert G^\top \mathbf{g} \rVert}$$
 
-The map $A_k$ that produces the strongest peak gives both the center location
-and an estimate of the affine distortion. The distortion matrix directly yields
-the ellipse semi-axes and orientation.
+along or against the gradient, depending on polarity. For every map of a sampled
+set:
+
+1. Each pixel votes at its offset $V$ with its gradient magnitude.
+2. The accumulator is smoothed and its peak recorded.
+
+The map with the strongest peak gives the center and, through `AffineMap::ellipse`,
+the shape. The direction of $V$ is that of the paper, which votes at the fixed
+distance $n$. The exact distance lets all votes meet in the center.
+
+On a 24 x 12 px ellipse at any of the sampled angles, the center is found within
+1 px. The shape is only as fine as the sampled set; use
+[ellipse refinement](ellipse-refine.md) from there.
 
 ## Configuration
 
-```rust
-pub struct AffineFrstConfig {
-    /// Single voting radius (pixels).
-    pub radius: u32,
-    /// Minimum gradient magnitude to vote.
-    pub gradient_threshold: f32,
-    /// Gaussian sigma = smoothing_factor * radius.
-    pub smoothing_factor: f32,
-    /// Set of affine maps to evaluate.
-    pub affine_maps: Vec<AffineMap>,
-}
-```
+| Field | Default | Description |
+|---|---|---|
+| `radius` | `8` | Radius $n$; the semi-major axis for `sample_affine_maps` |
+| `polarity` | `Both` | Target polarity |
+| `gradient_threshold` | `0.0` | Minimum gradient magnitude to vote |
+| `smoothing_factor` | `0.5` | Gaussian sigma as a fraction of `radius` |
+| `affine_maps` | 13 maps | `sample_affine_maps(6, 3)`: 6 angles, aspect ratios 0.5, 0.75 and 1 |
 
-The number of affine maps controls the trade-off between angular/scale
-resolution and computation time. Typical usage samples 20--50 maps covering
-the expected range of perspective distortion.
+The cost is one voting pass and one blur per map.
 
 ## Feature gate
 

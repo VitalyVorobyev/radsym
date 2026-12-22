@@ -6,7 +6,7 @@ Add the dependency to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-radsym = "0.5"
+radsym = "0.6"
 ```
 
 By default, no optional features are enabled. The core detection pipeline works
@@ -19,7 +19,6 @@ out of the box; its only dependencies are `nalgebra`, `thiserror` and
 |------|-----------------|
 | `rayon` | Parallel proposal voting via Rayon |
 | `image-io` | `load_grayscale` file I/O and `save_diagnostic` export via the `image` crate |
-| `tracing` | Log events from the pyramid dependency; radsym itself emits none yet |
 | `affine` | Experimental affine-aware extensions (GFRS, Ni et al. CVPR 2012) |
 | `serde` | `Serialize` / `Deserialize` derives on all config and result types |
 | `schemars` | `JsonSchema` for the detection config types (implies `serde`); schema in `schemas/detect_circles_config.json` |
@@ -29,12 +28,12 @@ Enable features in `Cargo.toml` as needed:
 
 ```toml
 [dependencies]
-radsym = { version = "0.5", features = ["rayon", "image-io"] }
+radsym = { version = "0.6", features = ["rayon", "image-io"] }
 ```
 
 ## Quick Start: the One-Call API
 
-For the common case, `detect_circles` runs the entire propose-score-refine
+For the common case, `detect_circles` runs the entire propose-refine-score
 pipeline in a single call. Build its config with the
 `DetectCirclesConfig::for_radii` builder:
 
@@ -47,7 +46,7 @@ let image = ImageView::from_slice(&pixel_data, width, height).unwrap();
 let config = DetectCirclesConfig::for_radii([15, 16, 17, 18, 19, 20])
     .polarity(Polarity::Bright)
     .radius_hint(18.0)
-    .min_score(0.7);
+    .min_score(0.6);
 
 let detections = detect_circles(&image, &config).unwrap();
 for det in &detections {
@@ -63,7 +62,7 @@ for det in &detections {
 `RefinementStatus` indicating convergence.
 
 `DetectCirclesConfig` exposes the stable detection knobs — `radii`, `polarity`,
-`radius_hint`, `min_score`, `gradient_operator` — plus an `advanced` field
+`radius_hint`, `proposer`, `min_score`, `gradient_operator` — plus an `advanced` field
 holding the per-stage FRST/NMS/scoring/refinement configs for power users. The
 struct is `#[non_exhaustive]`; build it through `for_radii` (or
 `DetectCirclesConfig::default()` plus field assignment), not a struct literal.
@@ -74,7 +73,7 @@ returns the same `Vec<CircleDetection>` plus a `CircleDetectionDiagnostics`.
 
 ## Quick Start: the Composable Pipeline
 
-When you need per-stage control, drive the propose-score-refine stages with
+When you need per-stage control, drive the propose-refine-score stages with
 explicit function calls:
 
 ```rust
@@ -102,14 +101,15 @@ nms.radius = 5;
 nms.max_detections = 10;
 let proposals = extract_proposals(&response, &nms, Polarity::Bright);
 
-// 5. Score and refine each proposal. score_circle_support returns the total;
-//    score_circle_support_detailed also returns its components.
+// 5. Refine each proposal, then score the refined circle.
 for proposal in &proposals {
     let circle = Circle::new(proposal.seed.position, 18.0);
-    let score = score_circle_support(&gradient, &circle, &ScoringConfig::default());
-    if score.total > 0.7 {
-        let result = refine_circle(&gradient, &circle, &CircleRefineConfig::default());
-        // result.hypothesis contains the refined Circle
+    let Ok(refined) = refine_circle(&gradient, &circle, &CircleRefineConfig::default()) else {
+        continue;
+    };
+    let score = score_circle_support(&gradient, &refined.hypothesis, &ScoringConfig::default());
+    if refined.converged() && score.total > 0.5 {
+        println!("{:?}", refined.hypothesis);
     }
 }
 ```

@@ -1,6 +1,6 @@
 //! High-level detection pipeline.
 //!
-//! Provides a single-call entry point for the common propose-score-refine
+//! Provides a single-call entry point for the common propose-refine-score
 //! workflow. Power users can still compose the individual stages manually.
 
 use crate::core::error::Result;
@@ -14,13 +14,35 @@ use crate::diagnostics::detection::{
     CircleDetectionDiagnostics, RejectedProposal, RejectionReason,
 };
 use crate::propose::extract::extract_proposals;
-use crate::propose::frst::{FrstConfig, FrstTuning, frst_response};
+use crate::propose::frst::{FrstConfig, FrstTuning, frst_response, frst_response_fused};
+use crate::propose::rsd::{RsdConfig, rsd_response, rsd_response_fused};
+use crate::propose::seed::Proposal;
 use crate::refine::circle::{CircleRefineConfig, refine_circle_with_polarity};
 use crate::refine::result::RefinementStatus;
 use crate::support::radial_profile::peak_radius;
 use crate::support::score::{
-    ScoringConfig, SupportScore, SupportScoreBreakdown, score_circle_support_detailed,
+    ScoringConfig, SupportScore, SupportScoreBreakdown, score_circle_with_polarity,
 };
+
+/// Voting algorithm that [`detect_circles`] uses to propose centers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[non_exhaustive]
+pub enum Proposer {
+    /// [`frst_response`]: the most selective, and the default.
+    #[default]
+    Frst,
+    /// [`frst_response_fused`]: faster, but its peaks can lie elsewhere.
+    FrstFused,
+    /// [`rsd_response`]: magnitude votes only; ignores
+    /// [`alpha`](FrstTuning::alpha).
+    Rsd,
+    /// [`rsd_response_fused`]: faster, but its peaks can lie elsewhere; ignores
+    /// [`alpha`](FrstTuning::alpha).
+    RsdFused,
+}
 
 /// Aggregated configuration for [`detect_circles`].
 #[derive(Debug, Clone)]
@@ -52,7 +74,12 @@ pub struct DetectCirclesConfig {
     #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     #[cfg_attr(feature = "schemars", schemars(extend("x-unit" = "px")))]
     pub radius_hint: Scalar,
+    /// Voting algorithm.
+    pub proposer: Proposer,
     /// Minimum support score to keep a detection (in `[0, 1]`).
+    ///
+    /// The score is roughly the visible fraction of the circle; see
+    /// [`score`](crate::support::score) for its definition.
     #[cfg_attr(feature = "schemars", schemars(range(min = 0.0, max = 1.0)))]
     pub min_score: Scalar,
     /// Gradient operator to use (default: Sobel).
@@ -96,13 +123,46 @@ pub struct DetectCirclesAdvanced {
     pub refinement: CircleRefineConfig,
 }
 
+/// Default of [`DetectCirclesConfig::min_score`]: above what refined proposals
+/// score in pure noise (`noise_gives_no_detections` in `tests/accuracy.rs`).
+const DEFAULT_MIN_SCORE: Scalar = 0.5;
+
+impl DetectCirclesConfig {
+    /// Validate this configuration and those of all stages.
+    pub fn validate(&self) -> Result<()> {
+        use crate::core::validate::{in_range, positive};
+        positive(self.radius_hint, "radius_hint must be finite and > 0")?;
+        in_range(self.min_score, 0.0..=1.0, "min_score must be in 0..=1")?;
+        self.frst_config().validate()?;
+        self.advanced.nms.validate()?;
+        self.advanced.scoring.validate()?;
+        self.advanced.refinement.validate()
+    }
+
+    fn frst_config(&self) -> FrstConfig {
+        self.advanced
+            .frst
+            .to_frst_config(self.radii.clone(), self.polarity)
+    }
+
+    fn rsd_config(&self) -> RsdConfig {
+        RsdConfig {
+            radii: self.radii.clone(),
+            gradient_threshold: self.advanced.frst.gradient_threshold,
+            polarity: self.polarity,
+            smoothing_factor: self.advanced.frst.smoothing_factor,
+        }
+    }
+}
+
 impl Default for DetectCirclesConfig {
     fn default() -> Self {
         Self {
             radii: FrstConfig::default().radii,
             polarity: Polarity::Both,
             radius_hint: 10.0,
-            min_score: 0.0,
+            proposer: Proposer::default(),
+            min_score: DEFAULT_MIN_SCORE,
             gradient_operator: GradientOperator::default(),
             roi: None,
             advanced: DetectCirclesAdvanced::default(),
@@ -125,7 +185,7 @@ impl DetectCirclesConfig {
     /// let config = DetectCirclesConfig::for_radii([9, 10, 11])
     ///     .polarity(Polarity::Bright)
     ///     .radius_hint(10.0)
-    ///     .min_score(0.7);
+    ///     .min_score(0.6);
     /// ```
     pub fn for_radii(radii: impl IntoIterator<Item = u32>) -> Self {
         Self {
@@ -147,6 +207,12 @@ impl DetectCirclesConfig {
     /// Set the expected radius used as the initial circle hypothesis (chainable).
     pub fn radius_hint(mut self, radius_hint: Scalar) -> Self {
         self.radius_hint = radius_hint;
+        self
+    }
+
+    /// Set the voting algorithm (chainable).
+    pub fn proposer(mut self, proposer: Proposer) -> Self {
+        self.proposer = proposer;
         self
     }
 
@@ -201,14 +267,15 @@ pub struct Detection<T> {
 /// `Detection<Circle>` is the only instantiation produced by this crate.
 pub type CircleDetection = Detection<Circle>;
 
-/// Detect circles in a grayscale image using the full propose-score-refine pipeline.
+/// Detect circles in a grayscale image using the full propose-refine-score pipeline.
 ///
 /// This is a convenience wrapper around the composable stages:
 /// 1. Gradient computation (Sobel by default; set via
 ///    [`gradient_operator`](DetectCirclesConfig::gradient_operator))
-/// 2. FRST voting and NMS proposal extraction
-/// 3. Support scoring and filtering
-/// 4. Iterative circle refinement
+/// 2. Center voting ([`proposer`](DetectCirclesConfig::proposer)) and NMS
+/// 3. Iterative circle refinement; proposals without a circular edge are dropped
+/// 4. Support scoring of the refined circle, filtering by
+///    [`min_score`](DetectCirclesConfig::min_score), and removal of duplicates
 ///
 /// Returns detections sorted by descending support score.
 ///
@@ -289,7 +356,7 @@ pub fn detect_circles_with_diagnostics<P: SourcePixel>(
 /// Shared implementation behind [`detect_circles`] and
 /// [`detect_circles_with_diagnostics`].
 ///
-/// The full propose-score-refine pipeline always builds the diagnostic
+/// The full propose-refine-score pipeline always builds the diagnostic
 /// evidence; [`detect_circles`] simply discards it. The extra bookkeeping is
 /// negligible next to the gradient field and response map the pipeline
 /// allocates regardless.
@@ -297,13 +364,7 @@ fn run_detection<P: SourcePixel>(
     image: &ImageView<'_, P>,
     config: &DetectCirclesConfig,
 ) -> Result<(Vec<CircleDetection>, CircleDetectionDiagnostics)> {
-    // Validate every stage config up front so a bad config produces an
-    // actionable error instead of silently-wrong output (e.g. nms
-    // max_detections = 0 would otherwise just return zero detections).
-    config.advanced.nms.validate()?;
-    config.advanced.scoring.validate()?;
-    config.advanced.scoring.sampling.validate()?;
-    config.advanced.refinement.validate()?;
+    config.validate()?;
 
     // Crop to the region of interest (the full frame when `roi` is None). The
     // returned view is a zero-copy, stride-preserving window, so the gradient
@@ -315,13 +376,12 @@ fn run_detection<P: SourcePixel>(
 
     let gradient = compute_gradient(&work, config.gradient_operator)?;
 
-    // Build the working FRST config from the single-source-of-truth radii +
-    // polarity and the advanced voting tuning.
-    let frst_config = config
-        .advanced
-        .frst
-        .to_frst_config(config.radii.clone(), config.polarity);
-    let response = frst_response(&gradient, &frst_config)?;
+    let response = match config.proposer {
+        Proposer::Frst => frst_response(&gradient, &config.frst_config())?,
+        Proposer::FrstFused => frst_response_fused(&gradient, &config.frst_config())?,
+        Proposer::Rsd => rsd_response(&gradient, &config.rsd_config())?,
+        Proposer::RsdFused => rsd_response_fused(&gradient, &config.rsd_config())?,
+    };
 
     let mut proposals = extract_proposals(&response, &config.advanced.nms, config.polarity);
 
@@ -346,68 +406,71 @@ fn run_detection<P: SourcePixel>(
             proposal.seed.position,
             radius_range,
             config.polarity,
-            config.advanced.scoring.sampling.num_angular_samples,
+            config.advanced.scoring.num_angular_samples,
         );
     }
 
-    let mut accepted: Vec<(CircleDetection, SupportScoreBreakdown)> = Vec::new();
     let mut rejected: Vec<RejectedProposal> = Vec::new();
+    let mut reject = |proposal: &Proposal, reason, score| {
+        rejected.push(RejectedProposal {
+            proposal: proposal.clone(),
+            reason,
+            score,
+        });
+    };
+    let score = |circle: &Circle| {
+        score_circle_with_polarity(&gradient, circle, config.polarity, &config.advanced.scoring)
+    };
 
+    let mut candidates: Vec<(&Proposal, CircleDetection, SupportScoreBreakdown)> = Vec::new();
     for proposal in &proposals {
         // Use the proposal's own radius when available, else the global hint.
         let radius = proposal.scale_hint.unwrap_or(config.radius_hint);
         let circle = Circle::new(proposal.seed.position, radius);
-        let breakdown = score_circle_support_detailed(&gradient, &circle, &config.advanced.scoring);
-
-        if breakdown.is_degenerate {
-            rejected.push(RejectedProposal {
-                proposal: proposal.clone(),
-                reason: RejectionReason::Degenerate,
-                score: breakdown,
-            });
-            continue;
-        }
-        if breakdown.total < config.min_score {
-            rejected.push(RejectedProposal {
-                proposal: proposal.clone(),
-                reason: RejectionReason::LowScore,
-                score: breakdown,
-            });
-            continue;
-        }
-
-        match refine_circle_with_polarity(
+        let refined = refine_circle_with_polarity(
             &gradient,
             &circle,
             config.polarity,
             &config.advanced.refinement,
+        )?;
+        if matches!(
+            refined.status,
+            RefinementStatus::Degenerate | RefinementStatus::OutOfBounds
         ) {
-            Ok(refined) => accepted.push((
-                Detection {
-                    hypothesis: refined.hypothesis,
-                    score: SupportScore {
-                        total: breakdown.total,
-                    },
-                    status: refined.status,
-                },
-                breakdown,
-            )),
-            Err(_) => rejected.push(RejectedProposal {
-                proposal: proposal.clone(),
-                reason: RejectionReason::RefinementFailed,
-                score: breakdown,
-            }),
+            reject(proposal, RejectionReason::RefinementFailed, score(&circle));
+            continue;
+        }
+
+        let breakdown = score(&refined.hypothesis);
+        if breakdown.is_degenerate {
+            reject(proposal, RejectionReason::Degenerate, breakdown);
+        } else if breakdown.total < config.min_score {
+            reject(proposal, RejectionReason::LowScore, breakdown);
+        } else {
+            let detection = Detection {
+                hypothesis: refined.hypothesis,
+                score: breakdown.score(),
+                status: refined.status,
+            };
+            candidates.push((proposal, detection, breakdown));
         }
     }
 
-    // Sort accepted detections by descending support score, keeping each score
-    // breakdown aligned with its detection.
-    accepted.sort_by(|a, b| {
-        b.0.score
-            .total
-            .partial_cmp(&a.0.score.total)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    // Best first; the sort is stable, so equal scores keep the proposal order.
+    candidates.sort_by(|a, b| b.2.total.total_cmp(&a.2.total));
+
+    // Several proposals can converge to one circle: keep the best.
+    let mut accepted: Vec<(CircleDetection, SupportScoreBreakdown)> = Vec::new();
+    for (proposal, detection, breakdown) in candidates {
+        if accepted
+            .iter()
+            .any(|(kept, _)| same_circle(&kept.hypothesis, &detection.hypothesis))
+        {
+            reject(proposal, RejectionReason::Duplicate, breakdown);
+        } else {
+            accepted.push((detection, breakdown));
+        }
+    }
 
     let (mut detections, score_breakdowns): (Vec<CircleDetection>, Vec<SupportScoreBreakdown>) =
         accepted.into_iter().unzip();
@@ -431,6 +494,12 @@ fn run_detection<P: SourcePixel>(
     };
 
     Ok((detections, diagnostics))
+}
+
+/// Whether two circles describe the same target: nowhere farther apart than half
+/// the smaller radius. Concentric circles of clearly different radii differ.
+fn same_circle(a: &Circle, b: &Circle) -> bool {
+    (a.center - b.center).norm() + (a.radius - b.radius).abs() < 0.5 * a.radius.min(b.radius)
 }
 
 #[cfg(test)]

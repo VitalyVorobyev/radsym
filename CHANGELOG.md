@@ -7,6 +7,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+`detect_circles` now tells targets from noise with its default settings.
+
+### Migration
+
+- **Score thresholds need new values.** The support score is now roughly the
+  visible fraction of the circle. `min_score` defaults to 0.5 (was 0). Set it to 0
+  to see every candidate.
+- `ScoringConfig` has three fields: `num_angular_samples`, `annulus_margin` and
+  `min_samples`. Drop `weight_ringness`, `weight_coverage` and
+  `num_radial_samples`, also in Python and JavaScript.
+- `CircleRefineAdvanced` has `gradient_threshold` and `num_angular_samples`
+  directly, in place of `radial_center` and `sampling`.
+- `rerank_proposals_homography` returns a `Result`.
+- `ray_count` below 16 is an error; it was raised to 16 silently.
+
+### Added
+
+- `DetectCirclesConfig::proposer`: FRST, RSD and their fused variants in the
+  one-call pipeline, in Rust, Python and JavaScript, all with ROI support.
+- `validate()` on every config. NaN and unbounded counts are errors.
+- `AffineFrstConfig::polarity` and `AffineMap::ellipse`.
+
+### Changed
+
+- The support score is computed on the refined circle, weighted by gradient
+  magnitude, and accepts only edges of the configured polarity.
+- Proposals whose refinement fails are rejected as `RefinementFailed` instead of
+  being returned as detections.
+- Of several proposals that converge to one circle, only the best is returned; the
+  others are rejected as `Duplicate`.
+
+### Fixed
+
+- GFRS votes meet in the center of an ellipse. Before, they were cast at a fixed
+  distance and missed it. The sampled affine maps are now distinct.
+
+### Removed
+
+- `Annulus`, `AnnulusSamplingConfig`, `sobel_gradient_f32`, `scharr_gradient_f32`,
+  `compute_gradient_f32` (use the generic functions), `affine_frst_response_single`
+  and the `tracing` feature, which never emitted an event.
+
 ## [0.5.2] - 2026-12-22
 
 Accuracy fixes, no API breaks. **Results change numerically** in circle and
@@ -675,7 +719,8 @@ Breaking for the `radsym` crate and both binding packages.
 - Zero unsafe code; zero clippy warnings; 138 unit and integration tests.
 - mdBook documentation with full mathematical derivations.
 
-[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.4...v0.5.0

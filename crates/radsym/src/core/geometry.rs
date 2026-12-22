@@ -115,46 +115,6 @@ impl From<Circle> for Ellipse {
     }
 }
 
-/// A circular annulus (ring) in image coordinates.
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Annulus {
-    /// Center position.
-    pub center: PixelCoord,
-    /// Inner radius in pixels.
-    pub inner_radius: Scalar,
-    /// Outer radius in pixels.
-    pub outer_radius: Scalar,
-}
-
-impl Annulus {
-    /// Create a new annulus. Panics if `inner_radius > outer_radius`.
-    #[inline]
-    pub fn new(center: PixelCoord, inner_radius: Scalar, outer_radius: Scalar) -> Self {
-        debug_assert!(
-            inner_radius <= outer_radius,
-            "inner_radius ({inner_radius}) must be <= outer_radius ({outer_radius})"
-        );
-        Self {
-            center,
-            inner_radius,
-            outer_radius,
-        }
-    }
-
-    /// Radial thickness of the annulus.
-    #[inline]
-    pub fn thickness(&self) -> Scalar {
-        self.outer_radius - self.inner_radius
-    }
-
-    /// Mean radius of the annulus.
-    #[inline]
-    pub fn mean_radius(&self) -> Scalar {
-        0.5 * (self.inner_radius + self.outer_radius)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,12 +147,5 @@ mod tests {
         let e = Ellipse::new(PixelCoord::new(0.0, 0.0), 10.0, 6.0, 0.0);
         let expected = (1.0 - 36.0 / 100.0_f32).sqrt();
         assert!((e.eccentricity() - expected).abs() < 1e-6);
-    }
-
-    #[test]
-    fn annulus_properties() {
-        let a = Annulus::new(PixelCoord::new(0.0, 0.0), 5.0, 15.0);
-        assert_eq!(a.thickness(), 10.0);
-        assert_eq!(a.mean_radius(), 10.0);
     }
 }

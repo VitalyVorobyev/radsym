@@ -41,6 +41,7 @@ impl RsdConfig {
     /// Validate configuration parameters.
     pub fn validate(&self) -> crate::core::error::Result<()> {
         use crate::core::error::RadSymError;
+        use crate::core::validate::{non_negative, positive};
         if self.radii.is_empty() {
             return Err(RadSymError::InvalidConfig {
                 reason: "radii must be non-empty",
@@ -51,12 +52,14 @@ impl RsdConfig {
                 reason: "all radii must be > 0",
             });
         }
-        if self.smoothing_factor <= 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "smoothing_factor must be > 0",
-            });
-        }
-        Ok(())
+        non_negative(
+            self.gradient_threshold,
+            "gradient_threshold must be finite and >= 0",
+        )?;
+        positive(
+            self.smoothing_factor,
+            "smoothing_factor must be finite and > 0",
+        )
     }
 }
 
@@ -357,6 +360,7 @@ impl RsdBandsConfig {
     /// Validate configuration parameters.
     pub fn validate(&self) -> Result<()> {
         use crate::core::error::RadSymError;
+        use crate::core::validate::{non_negative, positive};
         if self.bands.is_empty() {
             return Err(RadSymError::InvalidConfig {
                 reason: "bands must be non-empty",
@@ -378,13 +382,15 @@ impl RsdBandsConfig {
                     reason: "every band's radii must be strictly increasing",
                 });
             }
-            if band.smoothing_factor.is_nan() || band.smoothing_factor <= 0.0 {
-                return Err(RadSymError::InvalidConfig {
-                    reason: "smoothing_factor must be > 0",
-                });
-            }
+            positive(
+                band.smoothing_factor,
+                "smoothing_factor must be finite and > 0",
+            )?;
         }
-        Ok(())
+        non_negative(
+            self.gradient_threshold,
+            "gradient_threshold must be finite and >= 0",
+        )
     }
 }
 

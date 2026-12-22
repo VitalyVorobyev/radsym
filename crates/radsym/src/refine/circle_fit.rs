@@ -250,7 +250,7 @@ where
     FScore: Fn(&T) -> Scalar + Copy,
     FSector: Fn(&T) -> usize + Copy,
 {
-    let ray_count = config.advanced.ray_count.max(16);
+    let ray_count = config.advanced.ray_count;
     let min_count = min_inlier_count(ray_count);
     let mut circle = initial;
     let mut evaluation = evaluate_circle_fit(

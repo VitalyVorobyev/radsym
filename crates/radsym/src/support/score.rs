@@ -5,30 +5,34 @@
 //! only the headline `total`; their `_detailed` variants return a
 //! [`SupportScoreBreakdown`] that exposes the individual evidence components.
 //!
-//! The score measures gradient *direction* only, not edge strength or polarity.
-//! Random directions already align by `2/π` on average, so circles in pure noise
-//! score 0.58 to 0.76 where a clean disc scores about 0.99.
+//! ## Definition
+//!
+//! The gradient is sampled at evenly spaced points of the contour, in a band
+//! three samples (at most 3 px) wide across it. With `s` the gradient component
+//! along the contour normal and `|g|` its magnitude,
+//!
+//! - `ringness` is `|Σ s| / Σ |g|`: 1 if every gradient in the band is normal to
+//!   the contour and points the same way, near 0 for unrelated directions, which
+//!   cancel;
+//! - `angular_coverage` is the fraction of contour points that carry the edge;
+//! - `total` is their product, roughly the visible fraction of the contour.
+//!
+//! The score does not depend on contrast, only on contrast relative to noise.
 
 use crate::core::coords::PixelCoord;
+use crate::core::error::Result;
 use crate::core::geometry::{Circle, Ellipse};
 use crate::core::gradient::GradientField;
 use crate::core::homography::Homography;
+use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
+use crate::core::validate::{count_in, positive};
 use nalgebra::Vector2;
-
-use super::annulus::{AnnulusSamplingConfig, sample_annulus, sample_elliptical_annulus};
-use super::coverage::{angular_coverage, ellipse_angular_coverage};
 
 /// Compact support score carrying only the headline `total`.
 ///
-/// This is the minimal result-tier score: it answers "how well does the
-/// evidence support this hypothesis?" with a single number in `[0, 1]`. The
-/// scoring functions ([`score_circle_support`], [`score_ellipse_support`],
-/// [`score_rectified_circle_support`]) return it; their `_detailed` variants
-/// return the [`SupportScoreBreakdown`], which exposes the individual evidence
-/// components and converts into this type via `From`. The pipeline stores a
-/// `SupportScore` on each result and carries the full breakdown in its
-/// diagnostics channel.
+/// The detection pipeline stores it on each result and carries the full
+/// [`SupportScoreBreakdown`] in its diagnostics channel.
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
@@ -37,29 +41,30 @@ pub struct SupportScore {
     pub total: Scalar,
 }
 
-/// Detailed component breakdown of a support score.
-///
-/// This is the evidence-rich counterpart of [`SupportScore`]: it exposes the
-/// individual evidence components that combine into the headline `total`. The
-/// scoring functions ([`score_circle_support`], [`score_ellipse_support`],
-/// [`score_rectified_circle_support`]) return this type; the compact
-/// [`SupportScore`] is obtained via [`SupportScoreBreakdown::score`] or the
-/// `From` impl.
+/// Component breakdown of a support score; see the [module docs](self) for the
+/// definitions.
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct SupportScoreBreakdown {
-    /// Combined total score in `[0, 1]`.
+    /// Combined total score in `[0, 1]`: `ringness * angular_coverage`.
     pub total: Scalar,
-    /// Ring-like support strength (gradient alignment).
+    /// Coherent share of the gradient along the contour, in `[0, 1]`.
     pub ringness: Scalar,
-    /// Angular coverage fraction in `[0, 1]`.
+    /// Fraction of the contour that carries the edge, in `[0, 1]`.
     pub angular_coverage: Scalar,
-    /// True if the evidence is degenerate (insufficient samples).
+    /// True if there is too little evidence to score; `total` is then 0.
     pub is_degenerate: bool,
 }
 
 impl SupportScoreBreakdown {
+    const DEGENERATE: Self = Self {
+        total: 0.0,
+        ringness: 0.0,
+        angular_coverage: 0.0,
+        is_degenerate: true,
+    };
+
     /// Reduce this breakdown to the compact headline [`SupportScore`].
     pub fn score(&self) -> SupportScore {
         SupportScore { total: self.total }
@@ -68,9 +73,7 @@ impl SupportScoreBreakdown {
 
 impl From<SupportScoreBreakdown> for SupportScore {
     fn from(breakdown: SupportScoreBreakdown) -> Self {
-        SupportScore {
-            total: breakdown.total,
-        }
+        breakdown.score()
     }
 }
 
@@ -81,72 +84,150 @@ impl From<SupportScoreBreakdown> for SupportScore {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct ScoringConfig {
-    /// Annulus sampling configuration.
-    pub sampling: AnnulusSamplingConfig,
-    /// How much wider than the hypothesized radius to sample (as a fraction);
-    /// must be greater than 0.
-    /// E.g., 0.3 means sample from `0.7*r` to `1.3*r`.
-    #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
+    /// Number of points sampled along the contour; 4 to 4096.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 4, max = 4096)))]
+    pub num_angular_samples: usize,
+    /// How far from the hypothesized contour its edge may lie, as a fraction of
+    /// the radius; must be greater than 0 and at most 1. The strongest edge
+    /// within the margin is scored.
+    #[cfg_attr(
+        feature = "schemars",
+        schemars(range(max = 1.0), extend("exclusiveMinimum" = 0.0))
+    )]
     pub annulus_margin: Scalar,
-    /// Minimum number of valid gradient samples; a candidate with fewer is
-    /// flagged degenerate and rejected. Must be at least 1.
-    #[cfg_attr(feature = "schemars", schemars(range(min = 1)))]
+    /// Minimum number of contour points with a gradient; a hypothesis with fewer
+    /// is flagged degenerate. Must be at least 1.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 4096)))]
     pub min_samples: usize,
-    /// Weight of the ringness (gradient alignment) component in the total
-    /// score; must be at least 0. The total is clamped to `[0, 1]`.
-    #[cfg_attr(feature = "schemars", schemars(range(min = 0.0)))]
-    pub weight_ringness: Scalar,
-    /// Weight of the angular coverage component in the total score; must be
-    /// at least 0. The total is clamped to `[0, 1]`.
-    #[cfg_attr(feature = "schemars", schemars(range(min = 0.0)))]
-    pub weight_coverage: Scalar,
 }
 
 impl ScoringConfig {
     /// Validate configuration parameters.
-    pub fn validate(&self) -> crate::core::error::Result<()> {
-        use crate::core::error::RadSymError;
-        if self.annulus_margin <= 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "annulus_margin must be > 0.0",
+    pub fn validate(&self) -> Result<()> {
+        count_in(
+            self.num_angular_samples,
+            4..=4096,
+            "num_angular_samples must be in 4..=4096",
+        )?;
+        positive(self.annulus_margin, "annulus_margin must be in (0, 1]")?;
+        if self.annulus_margin > 1.0 {
+            return Err(crate::core::error::RadSymError::InvalidConfig {
+                reason: "annulus_margin must be in (0, 1]",
             });
         }
-        if self.min_samples == 0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "min_samples must be > 0",
-            });
-        }
-        if self.weight_ringness < 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "weight_ringness must be >= 0.0",
-            });
-        }
-        if self.weight_coverage < 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "weight_coverage must be >= 0.0",
-            });
-        }
-        Ok(())
+        count_in(
+            self.min_samples,
+            1..=4096,
+            "min_samples must be in 1..=4096",
+        )
     }
 }
 
 impl Default for ScoringConfig {
     fn default() -> Self {
         Self {
-            sampling: AnnulusSamplingConfig::default(),
+            num_angular_samples: 64,
             annulus_margin: 0.3,
             min_samples: 8,
-            weight_ringness: 0.6,
-            weight_coverage: 0.4,
         }
     }
 }
 
+/// Score the edge along a contour given as points with outward unit normals.
+fn score_contour(
+    gradient: &GradientField,
+    center: PixelCoord,
+    contour: impl Iterator<Item = Option<(PixelCoord, Vector2<Scalar>)>>,
+    polarity: Polarity,
+    config: &ScoringConfig,
+) -> SupportScoreBreakdown {
+    let contour: Vec<_> = contour.collect();
+    let min_radius = contour
+        .iter()
+        .flatten()
+        .map(|(p, _)| (p - center).norm())
+        .fold(Scalar::INFINITY, Scalar::min);
+    let margin = config.annulus_margin * min_radius;
+    if !margin.is_finite() || margin <= 0.0 {
+        return SupportScoreBreakdown::DEGENERATE;
+    }
+
+    let (gx, gy) = (gradient.gx(), gradient.gy());
+    // Signed normal component and magnitude of the gradient at `offset`.
+    let sample = |(p, n): &(PixelCoord, Vector2<Scalar>), offset: Scalar| {
+        let (x, y) = (p.x + offset * n.x, p.y + offset * n.y);
+        match (gx.sample(x, y), gy.sample(x, y)) {
+            (Some(dx), Some(dy)) => (dx * n.x + dy * n.y, dx.hypot(dy)),
+            _ => (0.0, 0.0),
+        }
+    };
+
+    // Coherent sum over the contour per normal offset, at most 1 px apart. One
+    // more sample on either side completes the band of the outermost offsets.
+    let half = margin.ceil() as isize;
+    let step = margin / half as Scalar;
+    let at = |k: isize| k as Scalar * step;
+    let coherent: Vec<Scalar> = (-half - 1..=half + 1)
+        .map(|k| contour.iter().flatten().map(|c| sample(c, at(k)).0).sum())
+        .collect();
+
+    // Outward gradients are dark targets, inward ones bright targets.
+    let orient = |s: Scalar| match polarity {
+        Polarity::Bright => -s,
+        Polarity::Dark => s,
+        Polarity::Both => s.abs(),
+    };
+    let mut best = (0.0, 0.0, 0);
+    for (band, k) in coherent.windows(3).zip(-half..=half) {
+        let sum: Scalar = band.iter().sum();
+        if orient(sum) > best.0 {
+            best = (orient(sum), sum.signum(), k);
+        }
+    }
+    let (strength, sign, k) = best;
+
+    // Per-point evidence in the band around the best offset.
+    let mut magnitude = 0.0;
+    let mut evident = 0usize;
+    let mut covered = 0usize;
+    let min_edge = 0.25 * strength / contour.len() as Scalar;
+    for c in contour.iter().flatten() {
+        let (mut s, mut m) = (0.0, 0.0);
+        for offset in [k - 1, k, k + 1] {
+            let (si, mi) = sample(c, at(offset));
+            s += sign * si;
+            m += mi;
+        }
+        magnitude += m;
+        evident += usize::from(m > 0.0);
+        covered += usize::from(s > 0.5 * m && s > min_edge);
+    }
+    if strength <= 0.0 || evident < config.min_samples {
+        return SupportScoreBreakdown::DEGENERATE;
+    }
+
+    let ringness = (strength / magnitude).min(1.0);
+    let angular_coverage = covered as Scalar / contour.len() as Scalar;
+    SupportScoreBreakdown {
+        total: ringness * angular_coverage,
+        ringness,
+        angular_coverage,
+        is_degenerate: false,
+    }
+}
+
+/// `(cos, sin)` of `count` evenly spaced angles.
+fn directions(count: usize) -> impl Iterator<Item = (Scalar, Scalar)> {
+    (0..count).map(move |i| {
+        let (sin, cos) = (std::f32::consts::TAU * i as Scalar / count as Scalar).sin_cos();
+        (cos, sin)
+    })
+}
+
 /// Score how strongly the local image evidence supports a circle hypothesis.
 ///
-/// Returns the compact [`SupportScore`] (the headline `total`), nameable from
-/// the crate root. For the full evidence breakdown — ringness, angular
-/// coverage, and the degeneracy flag — use [`score_circle_support_detailed`].
+/// Accepts either polarity, as long as it is the same along the contour. For the
+/// evidence components use [`score_circle_support_detailed`].
 ///
 /// # Example
 ///
@@ -167,7 +248,7 @@ impl Default for ScoringConfig {
 /// let grad = sobel_gradient(&image).unwrap();
 /// let circle = Circle::new(radsym::PixelCoord::new(32.0, 32.0), 10.0);
 /// let score = score_circle_support(&grad, &circle, &ScoringConfig::default());
-/// assert!(score.total > 0.0);
+/// assert!(score.total > 0.9);
 /// ```
 pub fn score_circle_support(
     gradient: &GradientField,
@@ -179,50 +260,26 @@ pub fn score_circle_support(
 
 /// Score a circle hypothesis, returning the full evidence
 /// [`SupportScoreBreakdown`] (Diagnostic tier).
-///
-/// The evidence-rich counterpart of [`score_circle_support`]: exposes
-/// `ringness`, `angular_coverage`, and the `is_degenerate` flag alongside the
-/// headline `total`.
 pub fn score_circle_support_detailed(
     gradient: &GradientField,
     circle: &Circle,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
-    let inner_r = circle.radius * (1.0 - config.annulus_margin);
-    let outer_r = circle.radius * (1.0 + config.annulus_margin);
+    score_circle_with_polarity(gradient, circle, Polarity::Both, config)
+}
 
-    let evidence = sample_annulus(
-        gradient,
-        circle.center,
-        inner_r.max(1.0),
-        outer_r,
-        &config.sampling,
-    );
-
-    let is_degenerate = evidence.sample_count < config.min_samples;
-    let ringness = evidence.mean_gradient_alignment;
-
-    let cov = angular_coverage(
-        gradient,
-        circle.center,
-        circle.radius,
-        0.5,
-        config.sampling.num_angular_samples,
-    );
-
-    let total = if is_degenerate {
-        0.0
-    } else {
-        (config.weight_ringness * ringness + config.weight_coverage * cov).clamp(0.0, 1.0)
-    };
-
-    SupportScoreBreakdown {
-        total,
-        ringness,
-
-        angular_coverage: cov,
-        is_degenerate,
-    }
+/// [`score_circle_support_detailed`] restricted to edges of one polarity.
+pub(crate) fn score_circle_with_polarity(
+    gradient: &GradientField,
+    circle: &Circle,
+    polarity: Polarity,
+    config: &ScoringConfig,
+) -> SupportScoreBreakdown {
+    let contour = directions(config.num_angular_samples).map(|(cos, sin)| {
+        let normal = Vector2::new(cos, sin);
+        Some((circle.center + circle.radius * normal, normal))
+    });
+    score_contour(gradient, circle.center, contour, polarity, config)
 }
 
 /// Score how strongly the local image evidence supports an ellipse hypothesis.
@@ -244,39 +301,18 @@ pub fn score_ellipse_support_detailed(
     ellipse: &Ellipse,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
-    let inner_scale = 1.0 - config.annulus_margin;
-    let outer_scale = 1.0 + config.annulus_margin;
-
-    let evidence = sample_elliptical_annulus(
-        gradient,
-        ellipse,
-        inner_scale.max(0.1),
-        outer_scale,
-        &config.sampling,
-    );
-
-    let is_degenerate = evidence.sample_count < config.min_samples;
-    let ringness = evidence.mean_gradient_alignment;
-
-    let cov = ellipse_angular_coverage(gradient, ellipse, 0.5, config.sampling.num_angular_samples);
-
-    let total = if is_degenerate {
-        0.0
-    } else {
-        (config.weight_ringness * ringness + config.weight_coverage * cov).clamp(0.0, 1.0)
-    };
-
-    SupportScoreBreakdown {
-        total,
-        ringness,
-
-        angular_coverage: cov,
-        is_degenerate,
-    }
+    let (sin_a, cos_a) = ellipse.angle.sin_cos();
+    let (a, b) = (ellipse.semi_major, ellipse.semi_minor);
+    let rotate = |x: Scalar, y: Scalar| Vector2::new(x * cos_a - y * sin_a, x * sin_a + y * cos_a);
+    let contour = directions(config.num_angular_samples).map(|(cos, sin)| {
+        let normal = rotate(b * cos, a * sin).try_normalize(1e-8)?;
+        Some((ellipse.center + rotate(a * cos, b * sin), normal))
+    });
+    score_contour(gradient, ellipse.center, contour, Polarity::Both, config)
 }
 
-/// Score support for a rectified-frame circle by sampling in rectified angle
-/// and evaluating the pulled-back normal alignment in image space.
+/// Score support for a circle of the rectified frame, on its contour mapped to
+/// the image.
 ///
 /// Returns the compact [`SupportScore`]. For the full evidence breakdown use
 /// [`score_rectified_circle_support_detailed`].
@@ -297,96 +333,19 @@ pub fn score_rectified_circle_support_detailed(
     homography: &Homography,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
-    if rectified_circle.radius <= 1e-6 {
-        return SupportScoreBreakdown {
-            total: 0.0,
-            ringness: 0.0,
-
-            angular_coverage: 0.0,
-            is_degenerate: true,
-        };
-    }
-
-    let gx_view = gradient.gx();
-    let gy_view = gradient.gy();
-    let inner_radius = rectified_circle.radius * (1.0 - config.annulus_margin);
-    let outer_radius = rectified_circle.radius * (1.0 + config.annulus_margin);
-    let n_ang = config.sampling.num_angular_samples.max(1);
-    let n_rad = config.sampling.num_radial_samples.max(1);
-    let mut sample_count = 0usize;
-    let mut alignment_sum = 0.0;
-    let mut bins = vec![false; n_ang];
-
-    for (ai, bin) in bins.iter_mut().enumerate() {
-        let theta = 2.0 * std::f32::consts::PI * ai as Scalar / n_ang as Scalar;
-        let cos_t = theta.cos();
-        let sin_t = theta.sin();
-        let rectified_normal = Vector2::new(cos_t, sin_t);
-
-        for ri in 0..n_rad {
-            let t = if n_rad <= 1 {
-                0.5
-            } else {
-                ri as Scalar / (n_rad - 1) as Scalar
-            };
-            let radius = inner_radius + t * (outer_radius - inner_radius);
-            let rectified_point = PixelCoord::new(
-                rectified_circle.center.x + radius * cos_t,
-                rectified_circle.center.y + radius * sin_t,
-            );
-            let Some(image_point) = homography.map_rectified_to_image(rectified_point) else {
-                continue;
-            };
-            let Some(gx) = gx_view.sample(image_point.x, image_point.y) else {
-                continue;
-            };
-            let Some(gy) = gy_view.sample(image_point.x, image_point.y) else {
-                continue;
-            };
-            let gradient_mag = (gx * gx + gy * gy).sqrt();
-            if gradient_mag <= 1e-8 {
-                continue;
-            }
-            let Some(image_normal) =
-                homography.pullback_rectified_normal_to_image(rectified_point, rectified_normal)
-            else {
-                continue;
-            };
-            let normal_mag = image_normal.norm();
-            if normal_mag <= 1e-8 {
-                continue;
-            }
-
-            let alignment =
-                ((gx * image_normal[0] + gy * image_normal[1]) / (gradient_mag * normal_mag)).abs();
-            alignment_sum += alignment;
-            sample_count += 1;
-            if alignment > 0.5 {
-                *bin = true;
-            }
-        }
-    }
-
-    let is_degenerate = sample_count < config.min_samples;
-    let ringness = if sample_count > 0 {
-        alignment_sum / sample_count as Scalar
-    } else {
-        0.0
+    let Some(center) = homography.map_rectified_to_image(rectified_circle.center) else {
+        return SupportScoreBreakdown::DEGENERATE;
     };
-    let coverage = bins.iter().filter(|&&filled| filled).count() as Scalar / n_ang as Scalar;
-    let total = if is_degenerate {
-        0.0
-    } else {
-        (config.weight_ringness * ringness + config.weight_coverage * coverage).clamp(0.0, 1.0)
-    };
-
-    SupportScoreBreakdown {
-        total,
-        ringness,
-
-        angular_coverage: coverage,
-        is_degenerate,
-    }
+    let contour = directions(config.num_angular_samples).map(|(cos, sin)| {
+        let normal = Vector2::new(cos, sin);
+        let point = rectified_circle.center + rectified_circle.radius * normal;
+        let image_point = homography.map_rectified_to_image(point)?;
+        let image_normal = homography
+            .pullback_rectified_normal_to_image(point, normal)?
+            .try_normalize(1e-8)?;
+        Some((image_point, image_normal))
+    });
+    score_contour(gradient, center, contour, Polarity::Both, config)
 }
 
 #[cfg(test)]

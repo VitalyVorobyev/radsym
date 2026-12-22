@@ -161,13 +161,10 @@ impl PyNmsConfig {
 /// Configuration for support scoring.
 ///
 /// Args:
-///     annulus_margin: Fractional width of the annular sampling region
-///         around the hypothesized radius. Default: 0.3.
-///     min_samples: Minimum gradient samples to avoid degeneracy. Default: 8.
-///     weight_ringness: Weight of gradient alignment in total score. Default: 0.6.
-///     weight_coverage: Weight of angular coverage in total score. Default: 0.4.
-///     num_angular_samples: Angular samples around the annulus (at least 4). Default: 64.
-///     num_radial_samples: Radial samples across the annulus (at least 1). Default: 9.
+///     annulus_margin: How far from the hypothesized contour its edge may lie, as
+///         a fraction of the radius. Default: 0.3.
+///     min_samples: Contour points with a gradient needed to score. Default: 8.
+///     num_angular_samples: Points sampled along the contour (at least 4). Default: 64.
 #[pyclass(name = "ScoringConfig", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyScoringConfig {
@@ -180,33 +177,20 @@ impl PyScoringConfig {
     #[pyo3(signature = (
         annulus_margin=0.3,
         min_samples=8,
-        weight_ringness=0.6,
-        weight_coverage=0.4,
-        num_angular_samples=64,
-        num_radial_samples=9
+        num_angular_samples=64
     ))]
-    fn new(
-        annulus_margin: f32,
-        min_samples: usize,
-        weight_ringness: f32,
-        weight_coverage: f32,
-        num_angular_samples: usize,
-        num_radial_samples: usize,
-    ) -> Self {
+    fn new(annulus_margin: f32, min_samples: usize, num_angular_samples: usize) -> Self {
         let mut inner = radsym::ScoringConfig::default();
         inner.annulus_margin = annulus_margin;
         inner.min_samples = min_samples;
-        inner.weight_ringness = weight_ringness;
-        inner.weight_coverage = weight_coverage;
-        inner.sampling.num_angular_samples = num_angular_samples;
-        inner.sampling.num_radial_samples = num_radial_samples;
+        inner.num_angular_samples = num_angular_samples;
         Self { inner }
     }
 
     fn __repr__(&self) -> String {
         format!(
-            "ScoringConfig(annulus_margin={}, weights=({}, {}))",
-            self.inner.annulus_margin, self.inner.weight_ringness, self.inner.weight_coverage,
+            "ScoringConfig(annulus_margin={}, min_samples={}, num_angular_samples={})",
+            self.inner.annulus_margin, self.inner.min_samples, self.inner.num_angular_samples,
         )
     }
 }
@@ -248,8 +232,8 @@ impl PyCircleRefineConfig {
     ) -> Self {
         let mut advanced = radsym::CircleRefineAdvanced::default();
         advanced.annulus_margin = annulus_margin;
-        advanced.radial_center.gradient_threshold = gradient_threshold;
-        advanced.sampling.num_angular_samples = num_angular_samples;
+        advanced.gradient_threshold = gradient_threshold;
+        advanced.num_angular_samples = num_angular_samples;
         let mut inner = radsym::CircleRefineConfig::default();
         inner.max_iterations = max_iterations;
         inner.convergence_tol = convergence_tol;
@@ -494,7 +478,7 @@ impl PyRadialCenterConfig {
 ///     radius_hint: Approximate expected radius in pixels used as the initial
 ///         circle hypothesis. Default: 10.0.
 ///     min_score: Minimum support score to keep a detection (in ``[0, 1]``).
-///         Default: 0.0.
+///         Roughly the visible fraction of the circle. Default: 0.5.
 ///     gradient_operator: Gradient kernel — ``"sobel"`` or ``"scharr"``.
 ///         Default: ``"sobel"``.
 ///     roi: Optional region of interest as ``(x, y, width, height)``; ``None``
@@ -502,6 +486,9 @@ impl PyRadialCenterConfig {
 ///     radii: Optional candidate FRST voting radii in pixels. Takes precedence
 ///         over ``frst.radii`` when set; otherwise the radii of ``frst`` (or the
 ///         defaults) are used. Keyword-only. Default: ``None``.
+///     proposer: Voting algorithm — ``"frst"``, ``"frst_fused"``, ``"rsd"`` or
+///         ``"rsd_fused"``. The fused ones are faster, but their peaks can lie
+///         elsewhere. Keyword-only. Default: ``"frst"``.
 #[pyclass(name = "DetectCirclesConfig", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyDetectCirclesConfig {
@@ -518,11 +505,12 @@ impl PyDetectCirclesConfig {
         refinement=None,
         polarity="both",
         radius_hint=10.0,
-        min_score=0.0,
+        min_score=0.5,
         gradient_operator="sobel",
         roi=None,
         *,
-        radii=None
+        radii=None,
+        proposer="frst"
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -536,6 +524,7 @@ impl PyDetectCirclesConfig {
         gradient_operator: &str,
         roi: Option<(usize, usize, usize, usize)>,
         radii: Option<Vec<u32>>,
+        proposer: &str,
     ) -> PyResult<Self> {
         let defaults = radsym::DetectCirclesConfig::default();
         // A caller-supplied `frst` config may still carry `radii`/`polarity`, but
@@ -562,6 +551,7 @@ impl PyDetectCirclesConfig {
         inner.polarity = polarity_from_str(polarity)?;
         inner.radius_hint = radius_hint;
         inner.min_score = min_score;
+        inner.proposer = proposer_from_str(proposer)?;
         inner.gradient_operator = gradient_operator_from_str(gradient_operator)?;
         inner.roi = roi.map(|(x, y, w, h)| radsym::Rect::new(x, y, w, h));
         inner.advanced = advanced;
@@ -602,4 +592,6 @@ impl PyDetectCirclesConfig {
 
 use pyo3::prelude::*;
 
-use crate::convert::{gradient_operator_from_str, polarity_from_str, polarity_to_str};
+use crate::convert::{
+    gradient_operator_from_str, polarity_from_str, polarity_to_str, proposer_from_str,
+};

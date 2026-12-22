@@ -655,8 +655,6 @@ fn sweep_radius_at_center(
     let mut scoring_config = ScoringConfig::default();
     scoring_config.annulus_margin = 0.10;
     scoring_config.min_samples = 24;
-    scoring_config.weight_ringness = 0.75;
-    scoring_config.weight_coverage = 0.25;
     let radius_min = (radius_hint * 0.35).max(6.0);
     let radius_max = (radius_hint * 1.05).max(radius_min + 6.0);
 

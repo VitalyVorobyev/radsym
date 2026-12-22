@@ -63,6 +63,7 @@ impl FrstConfig {
     /// Validate configuration parameters.
     pub fn validate(&self) -> crate::core::error::Result<()> {
         use crate::core::error::RadSymError;
+        use crate::core::validate::{non_negative, positive};
         if self.radii.is_empty() {
             return Err(RadSymError::InvalidConfig {
                 reason: "radii must be non-empty",
@@ -73,17 +74,15 @@ impl FrstConfig {
                 reason: "all radii must be > 0",
             });
         }
-        if self.alpha < 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "alpha must be >= 0",
-            });
-        }
-        if self.smoothing_factor <= 0.0 {
-            return Err(RadSymError::InvalidConfig {
-                reason: "smoothing_factor must be > 0",
-            });
-        }
-        Ok(())
+        non_negative(self.alpha, "alpha must be finite and >= 0")?;
+        non_negative(
+            self.gradient_threshold,
+            "gradient_threshold must be finite and >= 0",
+        )?;
+        positive(
+            self.smoothing_factor,
+            "smoothing_factor must be finite and > 0",
+        )
     }
 }
 

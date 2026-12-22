@@ -17,7 +17,6 @@ All features are opt-in. The default build has zero optional dependencies.
 |------------|--------------------------------------------|--------------------|
 | `rayon`    | Parallel multi-radius proposal computation | `rayon`            |
 | `image-io` | PNG/JPEG image loading                    | `image`            |
-| `tracing`  | Structured logging                        | `tracing`          |
 | `affine`   | Experimental GFRS extensions              | none (code-gated)  |
 | `serde`    | Serialization for configs and results     | `serde`            |
 | `unsafe-opt` | Unchecked-indexing fast paths in the voting hot loops (RSD/FRST scatter) | none (code-gated) |
@@ -39,3 +38,8 @@ Added `unsafe-opt` (0.4.1) under the same principle: off by default, code-gated
 in-bounds by preceding range checks). It exists purely to opt into the
 unchecked-indexing fast path in the voting scatter loops for callers who want
 the extra throughput.
+
+## Update (2026-12-22)
+
+Removed `tracing` (0.6.0): radsym never emitted an event, so the feature only
+added a dependency.

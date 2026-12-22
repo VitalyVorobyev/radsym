@@ -35,13 +35,18 @@
       "exclusiveMinimum": 0.0,
       "x-unit": "px"
     },
+    "proposer": {
+      "description": "Voting algorithm.",
+      "$ref": "#/$defs/Proposer",
+      "default": "frst"
+    },
     "min_score": {
-      "description": "Minimum support score to keep a detection (in `[0, 1]`).",
+      "description": "Minimum support score to keep a detection (in `[0, 1]`).\n\nThe score is roughly the visible fraction of the circle; see\n`score` for its definition.",
       "type": "number",
       "format": "float",
       "minimum": 0.0,
       "maximum": 1.0,
-      "default": 0.0
+      "default": 0.5
     },
     "gradient_operator": {
       "description": "Gradient operator to use (default: Sobel).",
@@ -75,14 +80,9 @@
           "max_detections": 1000
         },
         "scoring": {
-          "sampling": {
-            "num_angular_samples": 64,
-            "num_radial_samples": 9
-          },
+          "num_angular_samples": 64,
           "annulus_margin": 0.3,
-          "min_samples": 8,
-          "weight_ringness": 0.6,
-          "weight_coverage": 0.4
+          "min_samples": 8
         },
         "refinement": {
           "max_iterations": 10,
@@ -90,14 +90,8 @@
           "max_center_drift": 0.5,
           "advanced": {
             "annulus_margin": 0.3,
-            "radial_center": {
-              "patch_radius": 12,
-              "gradient_threshold": 0.0001
-            },
-            "sampling": {
-              "num_angular_samples": 64,
-              "num_radial_samples": 9
-            }
+            "gradient_threshold": 0.0001,
+            "num_angular_samples": 64
           }
         }
       }
@@ -121,6 +115,31 @@
           "description": "Detect either polarity.",
           "type": "string",
           "const": "Both"
+        }
+      ]
+    },
+    "Proposer": {
+      "description": "Voting algorithm that `detect_circles` uses to propose centers.",
+      "oneOf": [
+        {
+          "description": "",
+          "type": "string",
+          "const": "frst"
+        },
+        {
+          "description": "",
+          "type": "string",
+          "const": "frst_fused"
+        },
+        {
+          "description": "`alpha`.",
+          "type": "string",
+          "const": "rsd"
+        },
+        {
+          "description": "`alpha`.",
+          "type": "string",
+          "const": "rsd_fused"
         }
       ]
     },
@@ -205,14 +224,9 @@
           "description": "Support scoring configuration.",
           "$ref": "#/$defs/ScoringConfig",
           "default": {
-            "sampling": {
-              "num_angular_samples": 64,
-              "num_radial_samples": 9
-            },
+            "num_angular_samples": 64,
             "annulus_margin": 0.3,
-            "min_samples": 8,
-            "weight_ringness": 0.6,
-            "weight_coverage": 0.4
+            "min_samples": 8
           }
         },
         "refinement": {
@@ -224,14 +238,8 @@
             "max_center_drift": 0.5,
             "advanced": {
               "annulus_margin": 0.3,
-              "radial_center": {
-                "patch_radius": 12,
-                "gradient_threshold": 0.0001
-              },
-              "sampling": {
-                "num_angular_samples": 64,
-                "num_radial_samples": 9
-              }
+              "gradient_threshold": 0.0001,
+              "num_angular_samples": 64
             }
           }
         }
@@ -295,61 +303,29 @@
       "description": "Configuration for support scoring.",
       "type": "object",
       "properties": {
-        "sampling": {
-          "description": "Annulus sampling configuration.",
-          "$ref": "#/$defs/AnnulusSamplingConfig",
-          "default": {
-            "num_angular_samples": 64,
-            "num_radial_samples": 9
-          }
+        "num_angular_samples": {
+          "description": "Number of points sampled along the contour; 4 to 4096.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 4,
+          "maximum": 4096,
+          "default": 64
         },
         "annulus_margin": {
-          "description": "How much wider than the hypothesized radius to sample (as a fraction);\nmust be greater than 0.\nE.g., 0.3 means sample from `0.7*r` to `1.3*r`.",
+          "description": "How far from the hypothesized contour its edge may lie, as a fraction of\nthe radius; must be greater than 0 and at most 1. The strongest edge\nwithin the margin is scored.",
           "type": "number",
           "format": "float",
+          "maximum": 1.0,
           "default": 0.3,
           "exclusiveMinimum": 0.0
         },
         "min_samples": {
-          "description": "Minimum number of valid gradient samples; a candidate with fewer is\nflagged degenerate and rejected. Must be at least 1.",
+          "description": "Minimum number of contour points with a gradient; a hypothesis with fewer\nis flagged degenerate. Must be at least 1.",
           "type": "integer",
           "format": "uint",
           "minimum": 1,
+          "maximum": 4096,
           "default": 8
-        },
-        "weight_ringness": {
-          "description": "Weight of the ringness (gradient alignment) component in the total\nscore; must be at least 0. The total is clamped to `[0, 1]`.",
-          "type": "number",
-          "format": "float",
-          "minimum": 0.0,
-          "default": 0.6
-        },
-        "weight_coverage": {
-          "description": "Weight of the angular coverage component in the total score; must be\nat least 0. The total is clamped to `[0, 1]`.",
-          "type": "number",
-          "format": "float",
-          "minimum": 0.0,
-          "default": 0.4
-        }
-      }
-    },
-    "AnnulusSamplingConfig": {
-      "description": "Configuration for annulus sampling.",
-      "type": "object",
-      "properties": {
-        "num_angular_samples": {
-          "description": "Number of angular samples around the annulus; must be at least 4.\nAlso sets the number of angular bins used for the coverage score.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 4,
-          "default": 64
-        },
-        "num_radial_samples": {
-          "description": "Number of radial samples across the annulus width; must be at least 1.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 1,
-          "default": 9
         }
       }
     },
@@ -384,14 +360,8 @@
           "$ref": "#/$defs/CircleRefineAdvanced",
           "default": {
             "annulus_margin": 0.3,
-            "radial_center": {
-              "patch_radius": 12,
-              "gradient_threshold": 0.0001
-            },
-            "sampling": {
-              "num_angular_samples": 64,
-              "num_radial_samples": 9
-            }
+            "gradient_threshold": 0.0001,
+            "num_angular_samples": 64
           }
         }
       }
@@ -407,42 +377,20 @@
           "default": 0.3,
           "exclusiveMinimum": 0.0
         },
-        "radial_center": {
-          "description": "Radial center config for center refinement sub-step.\n\nOnly `gradient_threshold` applies: the fit covers the annulus around the\ncircle, so `patch_radius` is ignored.",
-          "$ref": "#/$defs/RadialCenterConfig",
-          "default": {
-            "patch_radius": 12,
-            "gradient_threshold": 0.0001
-          }
-        },
-        "sampling": {
-          "description": "Annulus sampling config for radius estimation.\n\nOnly `num_angular_samples` applies: the radial step is fixed at 0.5 px or\nfiner.",
-          "$ref": "#/$defs/AnnulusSamplingConfig",
-          "default": {
-            "num_angular_samples": 64,
-            "num_radial_samples": 9
-          }
-        }
-      }
-    },
-    "RadialCenterConfig": {
-      "description": "Configuration for radial center refinement.",
-      "type": "object",
-      "properties": {
-        "patch_radius": {
-          "description": "Half-width of the patch around the seed (in pixels); must be at least 1.\nThe full patch is `(2*patch_radius+1)²`.",
-          "type": "integer",
-          "format": "uint",
-          "minimum": 1,
-          "default": 12,
-          "x-unit": "px"
-        },
         "gradient_threshold": {
-          "description": "Minimum gradient magnitude to include a pixel in the fit; must be at\nleast 0.\n\nMagnitudes scale with the input's value range, so the threshold is\nbit-depth dependent (see `gradient_threshold` of the FRST tuning).",
+          "description": "Minimum gradient magnitude in the center fit; must be at least 0.",
           "type": "number",
           "format": "float",
           "minimum": 0.0,
           "default": 0.0001
+        },
+        "num_angular_samples": {
+          "description": "Number of angles at which the radius is measured; 4 to 4096.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 4,
+          "maximum": 4096,
+          "default": 64
         }
       }
     }

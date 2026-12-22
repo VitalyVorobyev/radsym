@@ -19,7 +19,6 @@
 
 # Support Analysis
 
-- [Annulus Sampling](support/annulus-sampling.md)
 - [Support Scoring](support/scoring.md)
 
 # Internals

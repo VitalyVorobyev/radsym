@@ -313,9 +313,9 @@ fn rerank_proposals_homography_py(
         .into_iter()
         .map(|proposal| proposal.inner.clone())
         .collect::<Vec<_>>();
-    let reranked = py.detach(|| {
-        radsym::rerank_proposals_homography(gradient, &rust_proposals, homography, &cfg)
-    });
+    let reranked = py
+        .detach(|| radsym::rerank_proposals_homography(gradient, &rust_proposals, homography, &cfg))
+        .map_err(to_pyerr)?;
     Ok(reranked
         .into_iter()
         .map(|proposal| PyRerankedProposal { inner: proposal })

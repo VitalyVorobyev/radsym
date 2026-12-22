@@ -23,7 +23,7 @@ use radsym::{DetectCirclesConfig, Polarity};
 let config = DetectCirclesConfig::for_radii([9, 10, 11])
     .polarity(Polarity::Bright)
     .radius_hint(10.0)
-    .min_score(0.7);
+    .min_score(0.6);
 ```
 
 | Field | Type | Default | Description |
@@ -31,7 +31,8 @@ let config = DetectCirclesConfig::for_radii([9, 10, 11])
 | `radii` | `Vec<u32>` | `[3, 5, 7, 9, 11]` | Candidate FRST voting radii (pixels). Source of truth for the radii the pipeline votes over |
 | `polarity` | `Polarity` | `Both` | Which polarity to detect |
 | `radius_hint` | `f32` | `10.0` | Radius used when the image gives a proposal no radius of its own |
-| `min_score` | `f32` | `0.0` | Minimum support score to keep a detection |
+| `proposer` | `Proposer` | `Frst` | Voting algorithm: `Frst`, `FrstFused`, `Rsd`, `RsdFused` |
+| `min_score` | `f32` | `0.5` | Minimum support score, roughly the visible fraction of the circle |
 | `gradient_operator` | `GradientOperator` | `Sobel` | Gradient operator for the pipeline |
 | `advanced` | `DetectCirclesAdvanced` | (see below) | Advanced per-stage configuration |
 
@@ -95,22 +96,13 @@ Stable fields:
 
 ## Scoring stage
 
-### AnnulusSamplingConfig
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `num_angular_samples` | `usize` | `64` | Angular sample count around annulus |
-| `num_radial_samples` | `usize` | `9` | Radial sample count across annulus width |
-
 ### ScoringConfig
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `sampling` | `AnnulusSamplingConfig` | (see above) | Annulus sampling parameters |
-| `annulus_margin` | `f32` | `0.3` | Fractional width around hypothesized radius |
-| `min_samples` | `usize` | `8` | Minimum samples to avoid degeneracy |
-| `weight_ringness` | `f32` | `0.6` | Weight for gradient alignment component |
-| `weight_coverage` | `f32` | `0.4` | Weight for angular coverage component |
+| `num_angular_samples` | `usize` | `64` | Points sampled along the contour |
+| `annulus_margin` | `f32` | `0.3` | How far off the contour its edge may lie, as a fraction of the radius |
+| `min_samples` | `usize` | `8` | Contour points with a gradient needed to score |
 
 ## Refinement stage
 
@@ -137,8 +129,8 @@ Stable fields:
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `annulus_margin` | `f32` | `0.3` | Search range around the radius, as a fraction of it |
-| `radial_center` | `RadialCenterConfig` | (see above) | Center fit; `patch_radius` is not used here |
-| `sampling` | `AnnulusSamplingConfig` | (see above) | Sub-step sampling config |
+| `gradient_threshold` | `f32` | `1e-4` | Minimum gradient magnitude in the center fit |
+| `num_angular_samples` | `usize` | `64` | Angles at which the radius is measured |
 
 ### EllipseRefineConfig
 

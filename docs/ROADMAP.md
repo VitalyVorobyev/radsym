@@ -5,17 +5,6 @@ decisions are in [`decisions/`](decisions/), and algorithms are described in the
 [book](../book/src/SUMMARY.md). An item is done when its acceptance test is in the
 test suite.
 
-## 0.6.0: breaking cleanup
-
-| Item | Done when |
-|---|---|
-| Support score weighted by edge strength, aware of polarity, computed on the refined circle, with a non-zero default `min_score` | noise-only images give no detections by default; recall on the ring-grid and surface-hole images is unchanged |
-| Failed refinements are rejected (`RefinementFailed`) and near-duplicates merged | every detection is `Converged` or `MaxIterations`; one detection per target |
-| Correct GFRS vote offset, distinct affine maps, polarity | a known 24x12 ellipse is recovered within 1 px |
-| Proposal backend (unfused, fused, RSD) selectable in `DetectCirclesConfig` | the WASM crate has no pipeline of its own |
-| Every config validated, NaN and unbounded counts rejected | one test per field |
-| Remove `Annulus` and the `_f32` gradient wrappers; emit `tracing` events or drop the feature | |
-
 ## 1. Metrology accuracy
 
 1. Subpixel edge localisation in ellipse and homography refinement. Today: 0.1 px

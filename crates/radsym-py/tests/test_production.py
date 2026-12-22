@@ -122,3 +122,19 @@ def test_refinement_options_are_applied():
     assert radsym.refine_circle(gradient, seed, tight).status == "out_of_bounds"
     with pytest.raises(ValueError):
         radsym.refine_circle(gradient, seed, radsym.CircleRefineConfig(max_center_drift=0.0))
+
+
+@pytest.mark.parametrize("proposer", ["frst", "frst_fused", "rsd", "rsd_fused"])
+def test_every_proposer_finds_the_disc_once(proposer):
+    y, x = np.mgrid[:96, :96]
+    image = np.where(np.hypot(x - 40, y - 52) <= 12, 200, 30).astype(np.uint8)
+    config = radsym.DetectCirclesConfig(
+        radii=[10, 12, 14], polarity="bright", proposer=proposer
+    )
+    (found,) = radsym.detect_circles(image, config)
+    assert np.hypot(found.hypothesis.center[0] - 40, found.hypothesis.center[1] - 52) < 0.3
+
+
+def test_unknown_proposer_is_rejected():
+    with pytest.raises(ValueError, match="proposer"):
+        radsym.DetectCirclesConfig(proposer="hough")

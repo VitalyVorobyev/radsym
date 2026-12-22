@@ -8,9 +8,9 @@
 use radsym::{
     Circle, CircleRefineConfig, DetectCirclesConfig, Ellipse, EllipseRefineConfig, FrstConfig,
     Homography, HomographyEllipseRefineConfig, HomographyRerankConfig, ImageView, NmsConfig,
-    PixelCoord, Polarity, RefinementStatus, detect_circles, extract_proposals, frst_response,
-    refine_circle, refine_ellipse, refine_ellipse_homography, rerank_proposals_homography,
-    sobel_gradient,
+    PixelCoord, Polarity, Proposer, RefinementStatus, detect_circles, extract_proposals,
+    frst_response, refine_circle, refine_ellipse, refine_ellipse_homography,
+    rerank_proposals_homography, sobel_gradient,
 };
 
 /// Deterministic Gaussian noise (xorshift + Box-Muller).
@@ -32,6 +32,13 @@ impl Noise {
 }
 
 const BACKGROUND: f32 = 60.0;
+
+const PROPOSERS: [Proposer; 4] = [
+    Proposer::Frst,
+    Proposer::FrstFused,
+    Proposer::Rsd,
+    Proposer::RsdFused,
+];
 
 struct Scene {
     w: usize,
@@ -301,7 +308,8 @@ fn rerank_scores_do_not_saturate() {
         &proposals,
         &Homography::identity(),
         &HomographyRerankConfig::default(),
-    );
+    )
+    .unwrap();
     assert!(ranked.len() > centres.len());
     assert!(ranked.iter().all(|r| r.total_score < 1.0));
     for r in &ranked[..centres.len()] {
@@ -356,5 +364,48 @@ fn ringgrid_circles_are_refined() {
             refined < 0.45 && refined < raw && radius < 0.2,
             "{label}: median error raw {raw} refined {refined} radius {radius}"
         );
+    }
+}
+
+/// Refined circles found in pure noise stay below the default `min_score`.
+/// Smaller radii are left out: noise does contain blobs of a few pixels.
+#[test]
+fn noise_gives_no_detections() {
+    for proposer in PROPOSERS {
+        for seed in 1..=6 {
+            let data = Scene::new(192, 192).render(10.0, seed);
+            let image = ImageView::from_slice(&data, 192, 192).unwrap();
+            let config = DetectCirclesConfig::for_radii([6, 8, 10, 14, 20]).proposer(proposer);
+            let (found, diagnostics) =
+                radsym::detect_circles_with_diagnostics(&image, &config).unwrap();
+            assert!(!diagnostics.proposals.is_empty());
+            assert!(found.is_empty(), "{proposer:?}, seed {seed}: {found:?}");
+        }
+    }
+}
+
+/// Every proposer finds each target once, and only targets of its polarity.
+#[test]
+fn each_target_is_detected_once() {
+    let discs = [(40.3, 41.7, 9.0), (110.6, 44.2, 14.0), (72.8, 118.1, 20.0)];
+    let mut scene = Scene::new(160, 160);
+    for (x, y, r) in discs {
+        scene = scene.disc(x, y, r, 180.0);
+    }
+    let data = scene.disc(130.0, 125.0, 12.0, 20.0).render(4.0, 3);
+    let image = ImageView::from_slice(&data, 160, 160).unwrap();
+    for proposer in PROPOSERS {
+        let config = DetectCirclesConfig::for_radii([9, 14, 20])
+            .polarity(Polarity::Bright)
+            .proposer(proposer);
+        let found = detect_circles(&image, &config).unwrap();
+        assert_eq!(found.len(), discs.len(), "{proposer:?}: {found:#?}");
+        for (x, y, r) in discs {
+            assert!(
+                found.iter().any(|d| dist(d.hypothesis.center, x, y) < 0.3
+                    && (d.hypothesis.radius - r).abs() < 0.3),
+                "{proposer:?}: nothing at ({x}, {y})"
+            );
+        }
     }
 }

@@ -5,6 +5,7 @@
 //! perspective distortion.
 
 use crate::core::coords::PixelCoord;
+use crate::core::geometry::Ellipse;
 use crate::core::scalar::Scalar;
 
 /// A 2×2 affine map (linear part only, no translation).
@@ -76,7 +77,7 @@ impl AffineMap {
     /// Inverse of the affine map, if it exists.
     pub fn inverse(&self) -> Option<Self> {
         let det = self.determinant();
-        if det.abs() < 1e-10 {
+        if !det.is_finite() || det.abs() < 1e-10 {
             return None;
         }
         let inv_det = 1.0 / det;
@@ -86,6 +87,22 @@ impl AffineMap {
             -self.c * inv_det,
             self.a * inv_det,
         ))
+    }
+
+    /// The ellipse that this map makes of a circle of the given radius.
+    pub fn ellipse(&self, center: PixelCoord, radius: Scalar) -> Ellipse {
+        // Eigen-decomposition of the symmetric matrix `G G^T`.
+        let xx = self.a * self.a + self.b * self.b;
+        let xy = self.a * self.c + self.b * self.d;
+        let yy = self.c * self.c + self.d * self.d;
+        let mean = 0.5 * (xx + yy);
+        let spread = (0.5 * (xx - yy)).hypot(xy);
+        Ellipse::new(
+            center,
+            radius * (mean + spread).sqrt(),
+            radius * (mean - spread).max(0.0).sqrt(),
+            0.5 * (2.0 * xy).atan2(xx - yy),
+        )
     }
 
     /// Compose two affine maps: self * other.
@@ -100,31 +117,23 @@ impl AffineMap {
     }
 }
 
-/// Generate a discrete set of affine maps for GFRS-style parameter sampling.
+/// Generate a discrete set of distinct affine maps for GFRS-style sampling.
 ///
-/// Samples `num_angles` rotation angles and `num_scales` aspect ratios,
-/// producing `num_angles * num_scales` affine maps. Each map is a
-/// rotation composed with anisotropic scaling.
+/// Each map is a rotation by one of `num_angles` angles in `[0, π)` composed with
+/// a scaling of the minor axis by one of `num_scales` aspect ratios, evenly spaced
+/// from 0.5 to 1. All rotations of a circle are the same, so aspect ratio 1
+/// appears once, as the identity:
+/// `num_angles * (num_scales - 1) + 1` maps in total.
 pub fn sample_affine_maps(num_angles: usize, num_scales: usize) -> Vec<AffineMap> {
-    let mut maps = Vec::with_capacity(num_angles * num_scales);
-
+    let steps = num_scales.saturating_sub(1);
+    let mut maps = vec![AffineMap::identity()];
     for ai in 0..num_angles {
         let angle = std::f32::consts::PI * ai as Scalar / num_angles as Scalar;
-
-        for si in 0..num_scales {
-            // Aspect ratio from 0.5 to 1.0 (no need to go > 1 due to angle coverage)
-            let aspect = if num_scales <= 1 {
-                1.0
-            } else {
-                0.5 + 0.5 * si as Scalar / (num_scales - 1) as Scalar
-            };
-
-            let rot = AffineMap::rotation(angle);
-            let scl = AffineMap::scale(1.0, aspect);
-            maps.push(rot.compose(&scl));
+        for si in 0..steps {
+            let aspect = 0.5 + 0.5 * si as Scalar / steps as Scalar;
+            maps.push(AffineMap::rotation(angle).compose(&AffineMap::scale(1.0, aspect)));
         }
     }
-
     maps
 }
 
@@ -162,9 +171,12 @@ mod tests {
     }
 
     #[test]
-    fn sample_affine_maps_count() {
+    fn sampled_affine_maps_are_distinct() {
         let maps = sample_affine_maps(6, 3);
-        assert_eq!(maps.len(), 18);
+        assert_eq!(maps.len(), 13);
+        for (i, a) in maps.iter().enumerate() {
+            assert!(maps[..i].iter().all(|b| a != b));
+        }
     }
 
     #[test]

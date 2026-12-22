@@ -45,8 +45,6 @@ def sweep_radius_at_center(
     scoring_config = radsym.ScoringConfig(
         annulus_margin=0.10,
         min_samples=24,
-        weight_ringness=0.75,
-        weight_coverage=0.25,
     )
     radius_min = max(6.0, radius_hint * 0.35)
     radius_max = max(radius_min + 6.0, radius_hint * 1.05)

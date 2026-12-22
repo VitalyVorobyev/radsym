@@ -26,7 +26,6 @@ nalgebra = "0.34"
 thiserror = "2"
 rayon = { version = "1", optional = true }
 image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg"] }
-tracing = { version = "0.1", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 schemars = { version = "1", optional = true }
 box-image-pyramid = { version = "2.1.0", default-features = false }
@@ -44,7 +43,6 @@ jsonschema = { version = "0.58", default-features = false }
 default = []
 rayon = ["dep:rayon", "box-image-pyramid/rayon", "box-image-pyramid/par_pyramid"]
 image-io = ["dep:image"]
-tracing = ["dep:tracing", "box-image-pyramid/tracing"]
 affine = []
 serde = ["dep:serde", "nalgebra/serde-serialize"]
 # Derives `schemars::JsonSchema` on the detection config types. Implies `serde`:

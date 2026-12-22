@@ -67,6 +67,33 @@ pub struct HomographyEllipseRefineAdvanced {
     pub min_inlier_coverage: Scalar,
 }
 
+impl HomographyEllipseRefineAdvanced {
+    /// Validate configuration parameters.
+    pub fn validate(&self) -> crate::core::error::Result<()> {
+        use crate::core::validate::{count_in, in_range, positive};
+        self.radial_center.validate()?;
+        count_in(self.ray_count, 16..=4096, "ray_count must be in 16..=4096")?;
+        positive(
+            self.radial_search_inner,
+            "radial_search_inner must be finite and > 0",
+        )?;
+        in_range(
+            self.radial_search_outer,
+            self.radial_search_inner..=100.0,
+            "radial_search_outer must be in radial_search_inner..=100",
+        )?;
+        positive(
+            self.normal_search_half_width,
+            "normal_search_half_width must be finite and > 0",
+        )?;
+        in_range(
+            self.min_inlier_coverage,
+            0.0..=1.0,
+            "min_inlier_coverage must be in 0..=1",
+        )
+    }
+}
+
 impl Default for HomographyEllipseRefineAdvanced {
     fn default() -> Self {
         Self {
@@ -77,6 +104,31 @@ impl Default for HomographyEllipseRefineAdvanced {
             normal_search_half_width: 6.0,
             min_inlier_coverage: 0.45,
         }
+    }
+}
+
+impl HomographyEllipseRefineConfig {
+    /// Validate configuration parameters.
+    pub fn validate(&self) -> crate::core::error::Result<()> {
+        use crate::core::validate::{count_in, positive};
+        count_in(
+            self.max_iterations,
+            1..=1000,
+            "max_iterations must be in 1..=1000",
+        )?;
+        positive(
+            self.convergence_tol,
+            "convergence_tol must be finite and > 0",
+        )?;
+        positive(
+            self.max_center_shift_fraction,
+            "max_center_shift_fraction must be finite and > 0",
+        )?;
+        positive(
+            self.max_radius_change_fraction,
+            "max_radius_change_fraction must be finite and > 0",
+        )?;
+        self.advanced.validate()
     }
 }
 
@@ -172,7 +224,7 @@ fn collect_radial_candidates(
 ) -> Vec<Vec<ImageObservation>> {
     let gx_view = gradient.gx();
     let gy_view = gradient.gy();
-    let ray_count = config.advanced.ray_count.max(16);
+    let ray_count = config.advanced.ray_count;
     let start = config.advanced.radial_search_inner * radius;
     let stop = config.advanced.radial_search_outer * radius;
     let sigma = 0.35 * radius.max(1.0);
@@ -223,7 +275,7 @@ fn collect_normal_candidates(
 ) -> Vec<Vec<ImageObservation>> {
     let gx_view = gradient.gx();
     let gy_view = gradient.gy();
-    let ray_count = config.advanced.ray_count.max(16);
+    let ray_count = config.advanced.ray_count;
     let cos_a = image_ellipse.angle.cos();
     let sin_a = image_ellipse.angle.sin();
     let sigma = (config.advanced.normal_search_half_width * 0.5).max(1.0);
@@ -306,7 +358,7 @@ fn refine_circle_hypothesis(
     seed_circle: &Circle,
     config: &HomographyEllipseRefineConfig,
 ) -> Option<CircleHypothesisFit> {
-    let min_count = min_inlier_count(config.advanced.ray_count.max(16));
+    let min_count = min_inlier_count(config.advanced.ray_count);
     if observations.len() < min_count {
         return None;
     }
@@ -415,9 +467,10 @@ pub fn refine_ellipse_homography(
     homography: &Homography,
     config: &HomographyEllipseRefineConfig,
 ) -> Result<HomographyRefinementResult> {
+    config.validate()?;
     let seed_radius = initial_image_ellipse.mean_radius();
     let seed_center = initial_image_ellipse.center;
-    let min_count = min_inlier_count(config.advanced.ray_count.max(16));
+    let min_count = min_inlier_count(config.advanced.ray_count);
 
     let radial_center =
         radial_center_refine_from_gradient(gradient, seed_center, &config.advanced.radial_center)?;
