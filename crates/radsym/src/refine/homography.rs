@@ -2,6 +2,8 @@
 
 use std::f32::consts::PI;
 
+use nalgebra::Vector3;
+
 use crate::core::coords::PixelCoord;
 use crate::core::error::Result;
 use crate::core::geometry::{Circle, Ellipse};
@@ -11,9 +13,10 @@ use crate::core::scalar::Scalar;
 
 use super::circle_fit::{
     CircleFitOutcome, approximate_rectified_circle_from_image_ellipse,
-    circle_residual_and_jacobian, compare_circle_fit_quality, fit_circle_initial, min_inlier_count,
-    refine_circle_from_observations,
+    circle_residual_and_jacobian, compare_circle_fit_quality, fit_circle_initial, guard_circle,
+    min_inlier_count, refine_circle_from_observations,
 };
+use super::contour::fit_contour;
 use super::edge_profiles::{
     DEFAULT_MAX_EDGE_CANDIDATES, DEFAULT_PEAK_MIN_SEPARATION_PX, best_hypotheses,
     clamp_center_shift, edge_candidates_along_ray, infer_expected_sign,
@@ -624,15 +627,44 @@ pub fn refine_ellipse_homography(
         status = RefinementStatus::Degenerate;
     }
 
+    let mut circle = fit.fit.circle;
+    if status != RefinementStatus::Degenerate
+        && let Some(fitted) = fit_rectified_contour(gradient, homography, &circle, &image_ellipse)
+        && guard_circle(&fitted, &seed_circle, config)
+    {
+        circle = fitted;
+        image_ellipse = rectified_circle_to_image_ellipse(homography, &circle)?;
+    }
+
     Ok(HomographyRefinementResult {
         image_ellipse,
-        rectified_circle: fit.fit.circle,
+        rectified_circle: circle,
         status,
         iterations,
         image_residual: image_residual_from_observations(&image_ellipse, &last_observations),
         rectified_residual: fit.fit.evaluation.objective,
         inlier_coverage: fit.fit.evaluation.coverage,
     })
+}
+
+/// Fit the rectified circle to its whole edge in the image.
+fn fit_rectified_contour(
+    gradient: &GradientField,
+    homography: &Homography,
+    circle: &Circle,
+    image_ellipse: &Ellipse,
+) -> Option<Circle> {
+    let to_image = homography.inverse_matrix().cast::<f64>();
+    // Rectified units per image pixel.
+    let scale = (circle.radius / image_ellipse.mean_radius()) as f64;
+    let start = Vector3::new(circle.center.x, circle.center.y, circle.radius).cast::<f64>();
+    let fit = fit_contour(gradient, start, Vector3::repeat(scale), |p, t| {
+        let (sin, cos) = t.sin_cos();
+        let q = to_image * Vector3::new(p[0] + p[2] * cos, p[1] + p[2] * sin, 1.0);
+        (q[2].abs() > 1e-12).then(|| [q[0] / q[2], q[1] / q[2]])
+    })?;
+    let p = fit.params.cast::<Scalar>();
+    Some(Circle::new(PixelCoord::new(p[0], p[1]), p[2]))
 }
 
 #[cfg(test)]

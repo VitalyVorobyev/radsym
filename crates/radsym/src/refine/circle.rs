@@ -5,6 +5,9 @@
 //! radial-center method and re-estimates the radius from the peak of the mean
 //! radial gradient.
 
+use nalgebra::Vector3;
+
+use crate::core::coords::PixelCoord;
 use crate::core::error::Result;
 use crate::core::geometry::Circle;
 use crate::core::gradient::GradientField;
@@ -12,6 +15,7 @@ use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 use crate::support::radial_profile::peak_radius;
 
+use super::contour::fit_contour;
 use super::radial_center::radial_center_in_annulus;
 use super::result::{RefinementResult, RefinementStatus};
 
@@ -248,8 +252,9 @@ pub(crate) fn refine_circle_with_polarity(
         center = new_center;
         radius = new_radius;
         if residual < config.convergence_tol && radius_shift < config.convergence_tol {
+            let circle = fit_circle_contour(gradient, &Circle::new(center, radius));
             let status = RefinementStatus::Converged;
-            return stopped(center, radius, status, residual, iter + 1);
+            return stopped(circle.center, circle.radius, status, residual, iter + 1);
         }
     }
 
@@ -257,10 +262,22 @@ pub(crate) fn refine_circle_with_polarity(
     stopped(center, radius, status, residual, config.max_iterations)
 }
 
+/// Fit the circle to its whole edge; keep it if that fails.
+fn fit_circle_contour(gradient: &GradientField, circle: &Circle) -> Circle {
+    let start = Vector3::new(circle.center.x, circle.center.y, circle.radius).cast::<f64>();
+    let point = |p: &Vector3<f64>, t: f64| {
+        let (sin, cos) = t.sin_cos();
+        Some([p[0] + p[2] * cos, p[1] + p[2] * sin])
+    };
+    fit_contour(gradient, start, Vector3::repeat(1.0), point).map_or(*circle, |fit| {
+        let p = fit.params.cast::<Scalar>();
+        Circle::new(PixelCoord::new(p[0], p[1]), p[2])
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::coords::PixelCoord;
     use crate::core::gradient::sobel_gradient;
     use crate::core::image_view::ImageView;
 

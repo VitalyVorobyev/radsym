@@ -21,5 +21,6 @@ pub mod radial_center;
 pub mod result;
 
 mod circle_fit;
+mod contour;
 mod edge_profiles;
 mod ellipse_fit;

@@ -13,25 +13,10 @@ use radsym::{
     rerank_proposals_homography, sobel_gradient,
 };
 
-/// Deterministic Gaussian noise (xorshift + Box-Muller).
-struct Noise(u32);
+#[path = "support/scene.rs"]
+mod scene;
 
-impl Noise {
-    fn uniform(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 8) as f32 / (1u32 << 24) as f32
-    }
-
-    fn gaussian(&mut self) -> f32 {
-        let u = self.uniform().max(1e-7);
-        let v = self.uniform();
-        (-2.0 * u.ln()).sqrt() * (2.0 * std::f32::consts::PI * v).cos()
-    }
-}
-
-const BACKGROUND: f32 = 60.0;
+use scene::{BACKGROUND, Noise, Scene};
 
 const PROPOSERS: [Proposer; 4] = [
     Proposer::Frst,
@@ -39,61 +24,6 @@ const PROPOSERS: [Proposer; 4] = [
     Proposer::Rsd,
     Proposer::RsdFused,
 ];
-
-struct Scene {
-    w: usize,
-    h: usize,
-    data: Vec<f32>,
-}
-
-impl Scene {
-    fn new(w: usize, h: usize) -> Self {
-        Self {
-            w,
-            h,
-            data: vec![BACKGROUND; w * h],
-        }
-    }
-
-    /// Paint a disc of the given grey level, 8x8 supersampled at its rim.
-    fn disc(mut self, cx: f32, cy: f32, r: f32, level: f32) -> Self {
-        const SS: usize = 8;
-        let lo = |c: f32| (c - r - 2.0).max(0.0) as usize;
-        let hi = |c: f32, n: usize| ((c + r + 3.0) as usize).min(n);
-        for y in lo(cy)..hi(cy, self.h) {
-            for x in lo(cx)..hi(cx, self.w) {
-                let mut inside = 0;
-                for sy in 0..SS {
-                    for sx in 0..SS {
-                        let off = |s: usize| (s as f32 + 0.5) / SS as f32 - 0.5;
-                        let dx = x as f32 + off(sx) - cx;
-                        let dy = y as f32 + off(sy) - cy;
-                        inside += usize::from(dx * dx + dy * dy <= r * r);
-                    }
-                }
-                let cover = inside as f32 / (SS * SS) as f32;
-                let px = &mut self.data[y * self.w + x];
-                *px += cover * (level - *px);
-            }
-        }
-        self
-    }
-
-    fn render(&self, sigma: f32, seed: u32) -> Vec<u8> {
-        let mut noise = Noise(seed.wrapping_mul(0x9e37_79b9) | 1);
-        self.data
-            .iter()
-            .map(|&v| {
-                let n = if sigma > 0.0 {
-                    sigma * noise.gaussian()
-                } else {
-                    0.0
-                };
-                (v + n).round().clamp(0.0, 255.0) as u8
-            })
-            .collect()
-    }
-}
 
 fn dist(a: PixelCoord, x: f32, y: f32) -> f32 {
     ((a.x - x).powi(2) + (a.y - y).powi(2)).sqrt()
@@ -407,5 +337,94 @@ fn each_target_is_detected_once() {
                 "{proposer:?}: nothing at ({x}, {y})"
             );
         }
+    }
+}
+
+/// Refinement error in pixels: center, then the larger axis error.
+fn ellipse_error(found: &Ellipse, truth: &Ellipse) -> (f32, f32) {
+    (
+        dist(found.center, truth.center.x, truth.center.y),
+        (found.semi_major - truth.semi_major)
+            .abs()
+            .max((found.semi_minor - truth.semi_minor).abs()),
+    )
+}
+
+/// All three refiners locate a clean edge to a few hundredths of a pixel, at any
+/// subpixel position and whatever the blur.
+#[test]
+fn refinement_is_accurate_to_hundredths_of_a_pixel() {
+    let size = 100;
+    let mut rng = Noise::new(5);
+    for blur in [0.0f32, 0.7, 2.0] {
+        for trial in 0..12 {
+            let at = PixelCoord::new(50.0 + rng.uniform(), 50.0 + rng.uniform());
+            let disc = Ellipse::new(at, 20.0, 20.0, 0.0);
+            let tilted = Ellipse::new(at, 22.0, 15.0, 0.25 * trial as f32);
+            for truth in [disc, tilted] {
+                let data = Scene::new(size, size)
+                    .ellipse(&truth, 160.0)
+                    .blur(blur)
+                    .render(0.0, 1);
+                let grad =
+                    sobel_gradient(&ImageView::from_slice(&data, size, size).unwrap()).unwrap();
+                let r = truth.mean_radius();
+                let seed = Circle::new(PixelCoord::new(at.x + 0.8, at.y - 0.6), 1.05 * r);
+                let ellipse =
+                    refine_ellipse(&grad, &seed.into(), &EllipseRefineConfig::default()).unwrap();
+                let mut found = vec![ellipse.hypothesis];
+                if truth.semi_major == truth.semi_minor {
+                    let circle =
+                        refine_circle(&grad, &seed, &CircleRefineConfig::default()).unwrap();
+                    let rectified = refine_ellipse_homography(
+                        &grad,
+                        &seed.into(),
+                        &Homography::identity(),
+                        &HomographyEllipseRefineConfig::default(),
+                    )
+                    .unwrap();
+                    found.extend([circle.hypothesis.into(), rectified.image_ellipse]);
+                }
+                for e in found {
+                    let (center, axes) = ellipse_error(&e, &truth);
+                    assert!(
+                        center < 0.03 && axes < 0.05,
+                        "blur {blur}, {truth:?}: center {center:.3}, axes {axes:.3}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Half of the edge is hidden, or another object nearly touches it. The visible
+/// edge still determines the circle.
+#[test]
+fn occlusion_and_neighbours_do_not_bias_the_circle() {
+    let size = 120;
+    let truth = Circle::new(PixelCoord::new(60.3, 59.6), 20.0);
+    let disc = || Scene::new(size, size).disc(truth.center.x, truth.center.y, truth.radius, 160.0);
+    let mut half = disc();
+    for y in 0..size {
+        for x in 0..60 {
+            half.data[y * size + x] = 110.0;
+        }
+    }
+    let crowded = disc().disc(60.3 + 41.0 + 3.0, 59.6, 21.0, 200.0);
+    for (name, scene, tolerance) in [("half", half, 0.3), ("crowded", crowded, 0.1)] {
+        let data = scene.blur(0.7).render(2.0, 3);
+        let grad = sobel_gradient(&ImageView::from_slice(&data, size, size).unwrap()).unwrap();
+        let seed = Circle::new(PixelCoord::new(61.0, 59.0), 20.5);
+        let res = refine_circle(&grad, &seed, &CircleRefineConfig::default()).unwrap();
+        let (center, axes) = ellipse_error(&res.hypothesis.into(), &truth.into());
+        println!(
+            "{name}: center {center:.3}, radius {axes:.3}, {:?}",
+            res.status
+        );
+        assert!(
+            center < tolerance && axes < tolerance,
+            "{name}: {center} {axes} {:?}",
+            res.status
+        );
     }
 }

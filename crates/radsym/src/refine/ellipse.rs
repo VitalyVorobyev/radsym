@@ -15,6 +15,8 @@
 
 use std::f32::consts::PI;
 
+use nalgebra::SVector;
+
 use crate::core::coords::PixelCoord;
 use crate::core::error::Result;
 use crate::core::geometry::Ellipse;
@@ -22,6 +24,7 @@ use crate::core::gradient::GradientField;
 use crate::core::image_view::ImageView;
 use crate::core::scalar::Scalar;
 
+use super::contour::fit_contour;
 use super::edge_profiles::{
     DEFAULT_MAX_EDGE_CANDIDATES, DEFAULT_PEAK_MIN_SEPARATION_PX, best_hypotheses,
     clamp_center_shift, edge_candidates_along_ray, infer_expected_sign,
@@ -29,7 +32,7 @@ use super::edge_profiles::{
 };
 use super::ellipse_fit::{
     EllipseFitOutcome, compare_fit_quality, ellipse_residual_and_jacobian, guard_ellipse,
-    min_inlier_count, refine_from_observations, weighted_covariance_guess,
+    min_inlier_count, normalize_ellipse, refine_from_observations, weighted_covariance_guess,
 };
 use super::radial_center::{RadialCenterConfig, radial_center_refine_from_gradient};
 use super::result::{RefinementResult, RefinementStatus};
@@ -594,12 +597,57 @@ pub fn refine_ellipse(
         status = RefinementStatus::Degenerate;
     }
 
+    let mut ellipse = fit.fit.ellipse;
+    if status != RefinementStatus::Degenerate
+        && let Some(fitted) = fit_ellipse_contour(gradient, &ellipse)
+        && guard_ellipse(&fitted, seed_center, seed_radius, config, width, height)
+    {
+        ellipse = fitted;
+    }
+
     Ok(RefinementResult {
-        hypothesis: fit.fit.ellipse,
+        hypothesis: ellipse,
         status,
         residual: fit.fit.evaluation.objective,
         iterations,
     })
+}
+
+/// Fit the ellipse to its whole edge.
+///
+/// The shape is parametrized by a symmetric matrix that maps the unit circle to
+/// the ellipse, which has no singularity at a circle, unlike axes and angle.
+fn fit_ellipse_contour(gradient: &GradientField, ellipse: &Ellipse) -> Option<Ellipse> {
+    let (a, b) = (ellipse.semi_major as f64, ellipse.semi_minor as f64);
+    let (sin, cos) = (ellipse.angle as f64).sin_cos();
+    let start = SVector::from([
+        ellipse.center.x as f64,
+        ellipse.center.y as f64,
+        a * cos * cos + b * sin * sin,
+        a * sin * sin + b * cos * cos,
+        (a - b) * sin * cos,
+    ]);
+    let fit = fit_contour(
+        gradient,
+        start,
+        SVector::repeat(1.0),
+        |p: &SVector<f64, 5>, t| {
+            let (sin, cos) = t.sin_cos();
+            Some([
+                p[0] + p[2] * cos + p[4] * sin,
+                p[1] + p[4] * cos + p[3] * sin,
+            ])
+        },
+    )?;
+    let p = fit.params;
+    let (mean, half) = ((p[2] + p[3]) / 2.0, (p[2] - p[3]) / 2.0);
+    let spread = half.hypot(p[4]);
+    normalize_ellipse(
+        PixelCoord::new(p[0] as Scalar, p[1] as Scalar),
+        (mean + spread) as Scalar,
+        (mean - spread) as Scalar,
+        (0.5 * p[4].atan2(half)) as Scalar,
+    )
 }
 
 #[cfg(test)]
