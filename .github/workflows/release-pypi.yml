@@ -9,6 +9,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verify:
+    name: Verify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   verify-version:
     name: Verify tag/version sync
     runs-on: ubuntu-latest
@@ -73,6 +79,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          lfs: true
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -128,6 +135,14 @@ jobs:
             -i python
           manylinux: auto
 
+      # Test the artifact that gets published, not a separate build.
+      - name: Test the wheel
+        shell: bash
+        run: |
+          python -m pip install numpy pytest rich
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -m pytest crates/radsym-py/tests
+
       - name: Upload wheels
         uses: actions/upload-artifact@v7
         with:
@@ -137,7 +152,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [build-wheels]
+    needs: [verify, build-wheels]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi

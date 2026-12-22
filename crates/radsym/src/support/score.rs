@@ -1,10 +1,13 @@
 //! Support scoring for circle and ellipse hypotheses.
 //!
-//! The scoring functions produce a [`SupportScoreBreakdown`] that quantifies
-//! how strongly local image evidence supports a given geometric hypothesis,
-//! exposing the individual evidence components. A compact [`SupportScore`]
-//! carrying only the headline `total` is also available for result types that
-//! do not need the breakdown.
+//! The scoring functions quantify how strongly local image evidence supports a
+//! given geometric hypothesis. They return a compact [`SupportScore`] carrying
+//! only the headline `total`; their `_detailed` variants return a
+//! [`SupportScoreBreakdown`] that exposes the individual evidence components.
+//!
+//! The score measures gradient *direction* only, not edge strength or polarity.
+//! Random directions already align by `2/π` on average, so circles in pure noise
+//! score 0.58 to 0.76 where a clean disc scores about 0.99.
 
 use crate::core::coords::PixelCoord;
 use crate::core::geometry::{Circle, Ellipse};
@@ -21,9 +24,9 @@ use super::coverage::{angular_coverage, ellipse_angular_coverage};
 /// This is the minimal result-tier score: it answers "how well does the
 /// evidence support this hypothesis?" with a single number in `[0, 1]`. The
 /// scoring functions ([`score_circle_support`], [`score_ellipse_support`],
-/// [`score_rectified_circle_support`]) return the richer
-/// [`SupportScoreBreakdown`], which exposes the individual evidence components
-/// and converts into this type via `From`. The detection pipeline stores a
+/// [`score_rectified_circle_support`]) return it; their `_detailed` variants
+/// return the [`SupportScoreBreakdown`], which exposes the individual evidence
+/// components and converts into this type via `From`. The pipeline stores a
 /// `SupportScore` on each result and carries the full breakdown in its
 /// diagnostics channel.
 #[derive(Debug, Clone, Copy)]

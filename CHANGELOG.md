@@ -7,6 +7,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-22
+
+Accuracy fixes, no API breaks. **Results change numerically** in circle and
+homography refinement, reranking, `detect_circles` and the bindings.
+
+### Fixed
+
+- **`refine_circle` returned roughly the radius it was given.** It averaged the
+  positions of the annulus samples without weighting them by gradient. The radius
+  is now the peak of the mean signed radial gradient, and convergence requires the
+  radius to settle too. On a noisy disc of radius 10 started at 12, the result was
+  11.6; it is now within 0.2 px. On a ring with a bright and a dark edge the result
+  is now one of the edges, no longer the midline.
+- **`refine_circle` could not refine circles larger than about 17 px** with the
+  default configuration. The center fit now covers the annulus around the circle
+  instead of a fixed patch, so `CircleRefineConfig` ignores
+  `radial_center.patch_radius`. On `testdata/ringgrid.png` the default
+  `detect_circles` centers are 0.38 px off (median; 1.12 px in 0.5.1, 0.53 px for
+  the raw proposals). The 95th percentile is about 1.5 px, against 1.2 px for the
+  proposals.
+- **`detect_circles` picked too small a radius.** Per-radius FRST responses are not
+  comparable, so the scale map favored small radii: a disc of radius 22 was
+  reported as 20 or 15. The radius of a proposal now comes from its gradient
+  profile.
+- **Homography refinement and reranking lost accuracy away from the origin**,
+  2 px at x = 1000 and 66 px at x = 2000, because circles were fitted in `f32`
+  image coordinates. The fit is now centered and uses `f64`.
+- **Reranking ignored sharp edges and saturated.** Edges spread over two samples
+  were not recognized as peaks, and scores in gradient units were clamped to 1.
+  `total_score` is now relative to the strongest gradient of the image; ordering
+  is meaningful, absolute values differ from 0.5.1.
+- **Non-maximum suppression dropped tied maxima**, so a disc centered between two
+  pixels could give no proposal. The first maximum in raster order is kept.
+- **One NaN or infinite pixel blanked the whole response map.** Its neighborhood now
+  has zero gradient.
+- **FRST let flat pixels vote for themselves** at `gradient_threshold = 0` with
+  `Bright` or `Dark` polarity.
+- **Python: Fortran-ordered and transposed arrays were read in the wrong order**
+  without an error. Every memory layout is accepted now.
+- **WASM: `detect_circles_detailed_with` ignored `roi` and hid invalid
+  configurations** for every algorithm except `"frst"`.
+
+### Added
+
+- Python: `CircleRefineConfig(max_center_drift, gradient_threshold,
+  num_angular_samples)`, `ScoringConfig(num_angular_samples, num_radial_samples)`
+  and `EllipseRefineConfig(patch_radius)`.
+
+### Changed
+
+- Pixels with zero gradient are skipped by all voting passes. On a flat 512x512
+  image with small discs this takes 25 to 31% fewer CPU cycles for the unfused and
+  about 70% fewer for the fused responses; textured images are unaffected.
+- `detect_circles` takes about 15% more cycles on a textured test image, because
+  proposals that used to fail refinement at once are now refined.
+- Python: the pyramid, proposal, scoring and refinement functions release the GIL.
+- CI tests the library without features, the Python bindings and the WASM bindings
+  in a browser. Every publishing workflow depends on it.
+- `Cargo.lock` is tracked.
+
+### Documentation
+
+- Corrected scoring return types, private modules, refinement algorithms and RSD
+  speed; added known limitations and a roadmap (`docs/ROADMAP.md`), which replaces
+  the backlog, status and review documents. GFRS is marked as incorrect until
+  0.6.0, and the RSD and GFRS citations now link to the right papers.
+- The performance page shows three images instead of five and no longer claims that
+  voting always dominates.
+
 ## [0.5.1] - 2026-12-22
 
 Radial-center bug fix. **Refined centres change numerically** in
@@ -607,6 +676,7 @@ Breaking for the `radsym` crate and both binding packages.
 - mdBook documentation with full mathematical derivations.
 
 [Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.1...HEAD
+[0.5.2]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.3...v0.4.4

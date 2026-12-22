@@ -1,19 +1,26 @@
 //! Iterative circle refinement.
 //!
 //! Refines a circle hypothesis (center + radius) using gradient evidence
-//! from an annular sampling region. Each iteration re-samples the annulus,
-//! updates the center via the radial-center method, and re-estimates the
-//! radius from the gradient peak distribution.
+//! from an annular region. Each iteration updates the center via the
+//! radial-center method and re-estimates the radius from the peak of the mean
+//! radial gradient.
 
 use crate::core::error::Result;
 use crate::core::geometry::Circle;
 use crate::core::gradient::GradientField;
+use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
-use crate::support::annulus::{AnnulusSamplingConfig, sample_annulus};
+use crate::support::annulus::AnnulusSamplingConfig;
+use crate::support::radial_profile::peak_radius;
 
 use super::radial_center::RadialCenterConfig;
-use super::radial_center::radial_center_refine_from_gradient;
+use super::radial_center::radial_center_in_annulus;
 use super::result::{RefinementResult, RefinementStatus};
+
+/// Smallest half-width of the annulus used by the center fit, in pixels: room
+/// for the edge itself (about 3 px after the gradient operator) plus an initial
+/// center error, for circles too small for the fractional margin.
+const MIN_ANNULUS_HALF_WIDTH: Scalar = 3.0;
 
 /// Configuration for iterative circle refinement.
 #[derive(Debug, Clone)]
@@ -25,8 +32,8 @@ pub struct CircleRefineConfig {
     /// Maximum number of refinement iterations; must be at least 1.
     #[cfg_attr(feature = "schemars", schemars(range(min = 1)))]
     pub max_iterations: usize,
-    /// Convergence tolerance: stop when center shift < this (pixels); must be
-    /// greater than 0.
+    /// Convergence tolerance: stop when both the center and the radius
+    /// move by less than this (pixels); must be greater than 0.
     #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     #[cfg_attr(feature = "schemars", schemars(extend("x-unit" = "px")))]
     pub convergence_tol: Scalar,
@@ -53,14 +60,21 @@ pub struct CircleRefineConfig {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct CircleRefineAdvanced {
-    /// Fractional annulus margin around the hypothesized radius, used to
-    /// re-estimate the radius each iteration; must be greater than 0.
-    /// E.g., 0.3 samples from `0.7*r` to `1.3*r`.
+    /// Fractional annulus margin around the hypothesized radius; must be
+    /// greater than 0. E.g., 0.3 searches the radius from `0.7*r` to `1.3*r` of
+    /// the initial `r`. The center is first fitted to that same band, then to one
+    /// half as wide around the current `r`.
     #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     pub annulus_margin: Scalar,
     /// Radial center config for center refinement sub-step.
+    ///
+    /// Only `gradient_threshold` applies: the fit covers the annulus around the
+    /// circle, so `patch_radius` is ignored.
     pub radial_center: RadialCenterConfig,
     /// Annulus sampling config for radius estimation.
+    ///
+    /// Only `num_angular_samples` applies: the radial step is fixed at 0.5 px or
+    /// finer.
     pub sampling: AnnulusSamplingConfig,
 }
 
@@ -125,9 +139,16 @@ impl Default for CircleRefineConfig {
 /// Iteratively refine a circle hypothesis.
 ///
 /// Each iteration:
-/// 1. Refines the center using the radial center method on the gradient field.
-/// 2. Samples the annulus around the current estimate.
-/// 3. Re-estimates the radius from the peak of the radial gradient distribution.
+/// 1. Refines the center by a radial-center fit
+///    ([Parthasarathy 2012](super::radial_center)) over the annulus around the
+///    current circle, half as wide from the second iteration on.
+/// 2. Moves the radius to the peak of the mean signed radial gradient within
+///    `annulus_margin` of the initial radius.
+///
+/// If several concentric edges lie within that margin the strongest one wins.
+/// The status is [`RefinementStatus::Converged`] once both the center and the
+/// radius move by less than `convergence_tol`, and
+/// [`RefinementStatus::Degenerate`] if the annulus holds no circular edge.
 ///
 /// # Example
 ///
@@ -157,100 +178,88 @@ pub fn refine_circle(
     initial: &Circle,
     config: &CircleRefineConfig,
 ) -> Result<RefinementResult<Circle>> {
+    refine_circle_with_polarity(gradient, initial, Polarity::Both, config)
+}
+
+/// [`refine_circle`] restricted to edges of the given polarity.
+pub(crate) fn refine_circle_with_polarity(
+    gradient: &GradientField,
+    initial: &Circle,
+    polarity: Polarity,
+    config: &CircleRefineConfig,
+) -> Result<RefinementResult<Circle>> {
     config.validate()?;
-    let mut center = initial.center;
-    let mut radius = initial.radius;
+    let advanced = &config.advanced;
     let max_drift = config.max_center_drift * initial.radius;
+    let radius_range = (
+        (initial.radius * (1.0 - advanced.annulus_margin)).max(1.0),
+        initial.radius * (1.0 + advanced.annulus_margin),
+    );
+    let Circle {
+        mut center,
+        mut radius,
+    } = *initial;
+    let mut residual = 0.0;
+    let stopped = |center, radius, status, residual, iterations| {
+        Ok(RefinementResult {
+            hypothesis: Circle::new(center, radius),
+            status,
+            residual,
+            iterations,
+        })
+    };
 
     for iter in 0..config.max_iterations {
         // Step 1: Refine center
-        let center_result =
-            radial_center_refine_from_gradient(gradient, center, &config.advanced.radial_center)?;
-
-        match center_result.status {
-            RefinementStatus::Converged => {}
-            RefinementStatus::Degenerate => {
-                return Ok(RefinementResult {
-                    hypothesis: Circle::new(center, radius),
-                    status: RefinementStatus::Degenerate,
-                    residual: center_result.residual,
-                    iterations: iter,
-                });
-            }
-            RefinementStatus::OutOfBounds => {
-                return Ok(RefinementResult {
-                    hypothesis: Circle::new(center, radius),
-                    status: RefinementStatus::OutOfBounds,
-                    residual: center_result.residual,
-                    iterations: iter,
-                });
-            }
-            RefinementStatus::MaxIterations => {}
+        // The first band has to reach the edge from the initial radius; once the
+        // radius is known a narrower one leaves out neighboring structure.
+        let margin = if iter == 0 { 1.0 } else { 0.5 } * advanced.annulus_margin;
+        let half_width = (radius * margin).max(MIN_ANNULUS_HALF_WIDTH);
+        let fit = radial_center_in_annulus(
+            gradient,
+            center,
+            ((radius - half_width).max(0.0), radius + half_width),
+            advanced.radial_center.gradient_threshold,
+        );
+        if fit.status != RefinementStatus::Converged {
+            return stopped(center, radius, fit.status, fit.residual, iter);
         }
-
-        let new_center = center_result.hypothesis;
+        let new_center = fit.hypothesis;
 
         // Guard: total drift from the initial center must stay bounded.
         let total_drift = ((new_center.x - initial.center.x).powi(2)
             + (new_center.y - initial.center.y).powi(2))
         .sqrt();
         if total_drift > max_drift {
-            return Ok(RefinementResult {
-                hypothesis: Circle::new(center, radius),
-                status: RefinementStatus::OutOfBounds,
-                residual: total_drift,
-                iterations: iter,
-            });
+            let status = RefinementStatus::OutOfBounds;
+            return stopped(center, radius, status, total_drift, iter);
         }
 
         // Step 2: Re-estimate radius from gradient evidence
-        let inner_r = (radius * (1.0 - config.advanced.annulus_margin)).max(1.0);
-        let outer_r = radius * (1.0 + config.advanced.annulus_margin);
-        let evidence = sample_annulus(
+        let Some(new_radius) = peak_radius(
             gradient,
             new_center,
-            inner_r,
-            outer_r,
-            &config.advanced.sampling,
-        );
-
-        if evidence.sample_count > 4 {
-            // Estimate radius as the mean distance of well-aligned gradient samples
-            let mut r_sum = 0.0;
-            let mut r_count = 0;
-            for s in &evidence.gradient_samples {
-                if s.radial_alignment > 0.3 {
-                    let dx = s.position.x - new_center.x;
-                    let dy = s.position.y - new_center.y;
-                    r_sum += (dx * dx + dy * dy).sqrt();
-                    r_count += 1;
-                }
-            }
-            if r_count > 0 {
-                radius = r_sum / r_count as Scalar;
-            }
-        }
+            radius_range,
+            polarity,
+            advanced.sampling.num_angular_samples,
+        ) else {
+            let status = RefinementStatus::Degenerate;
+            return stopped(center, radius, status, fit.residual, iter);
+        };
 
         // Check convergence
-        let shift = ((new_center.x - center.x).powi(2) + (new_center.y - center.y).powi(2)).sqrt();
+        residual = fit.residual;
+        let radius_shift = (new_radius - radius).abs();
         center = new_center;
-
-        if shift < config.convergence_tol {
-            return Ok(RefinementResult {
-                hypothesis: Circle::new(center, radius),
-                status: RefinementStatus::Converged,
-                residual: shift,
-                iterations: iter + 1,
-            });
+        radius = new_radius;
+        if residual < config.convergence_tol && radius_shift < config.convergence_tol {
+            let status = RefinementStatus::Converged;
+            return stopped(center, radius, status, residual, iter + 1);
         }
     }
 
-    Ok(RefinementResult {
-        hypothesis: Circle::new(center, radius),
-        status: RefinementStatus::MaxIterations,
-        residual: 0.0,
-        iterations: config.max_iterations,
-    })
+    let status = RefinementStatus::MaxIterations;
+    stopped(center, radius, status, residual, config.max_iterations)
 }
 
 #[cfg(test)]
@@ -276,49 +285,31 @@ mod tests {
     }
 
     #[test]
-    fn refine_from_noisy_initial() {
-        let size = 100;
-        let true_cx = 50.0;
-        let true_cy = 50.0;
-        let true_r = 20.0;
-        let data = make_ring(size, true_cx, true_cy, 18.0, 22.0);
-        let image = ImageView::from_slice(&data, size, size).unwrap();
+    fn refine_from_offset_initial() {
+        let (cx, cy) = (50.0, 50.0);
+        let data = make_ring(100, cx, cy, 18.0, 22.0);
+        let image = ImageView::from_slice(&data, 100, 100).unwrap();
         let grad = sobel_gradient(&image).unwrap();
 
-        // Start with a noisy estimate; use large patch to cover ring radius
-        let initial = Circle::new(PixelCoord::new(52.0, 48.0), 18.0);
-        let config = CircleRefineConfig {
-            advanced: CircleRefineAdvanced {
-                radial_center: RadialCenterConfig {
-                    patch_radius: 25,
-                    ..RadialCenterConfig::default()
-                },
-                ..CircleRefineAdvanced::default()
-            },
-            ..CircleRefineConfig::default()
-        };
-        let result = refine_circle(&grad, &initial, &config).unwrap();
-
-        assert!(
-            result.converged() || result.status == RefinementStatus::MaxIterations,
-            "unexpected status: {:?}",
-            result.status
-        );
-
-        let c = &result.hypothesis;
-        let center_err = ((c.center.x - true_cx).powi(2) + (c.center.y - true_cy).powi(2)).sqrt();
-        assert!(
-            center_err < 0.1,
-            "center error {center_err} too large, refined=({}, {})",
-            c.center.x,
-            c.center.y
-        );
-        assert!(
-            (c.radius - true_r).abs() < 0.5,
-            "radius error {} too large, refined={}",
-            (c.radius - true_r).abs(),
-            c.radius
-        );
+        let initial = Circle::new(PixelCoord::new(52.0, 48.0), 19.0);
+        for (polarity, true_r) in [(Polarity::Dark, 18.0), (Polarity::Bright, 22.0)] {
+            let result = refine_circle_with_polarity(
+                &grad,
+                &initial,
+                polarity,
+                &CircleRefineConfig::default(),
+            )
+            .unwrap();
+            assert!(result.converged(), "{:?}", result.status);
+            let c = &result.hypothesis;
+            let center_err = (c.center.x - cx).hypot(c.center.y - cy);
+            assert!(center_err < 0.1, "center error {center_err}");
+            assert!(
+                (c.radius - true_r).abs() < 0.5,
+                "{polarity:?}: {}",
+                c.radius
+            );
+        }
     }
 
     #[test]

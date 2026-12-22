@@ -47,9 +47,9 @@ $$S = \sum_{n \in \mathcal{N}} S_n.$$
 Per radius, FRST performs three operations per voting pixel (orientation
 increment, magnitude increment, combination via $\alpha$-power), plus
 normalizes $O_n$ globally. RSD performs one magnitude accumulation per voter.
-The elimination of $O_n$ and the power-law combination yields roughly a
-**2x wall-clock speedup** with identical memory layout, making RSD the
-preferred proposer when many radii must be tested under a time budget.
+The Gaussian blur costs the same for both and takes most of the time, so the
+measured gain is about **1.15x**. The larger gain comes from the fused variants,
+which vote all radii into one accumulator and blur once.
 
 ### Polarity handling
 
@@ -113,7 +113,10 @@ let response_map = rsd_response(&gradient, &config)?;
 // response_map.response() is an OwnedImage<f32> — apply NMS to extract peaks
 ```
 
-The single-pass fused variant is `rsd_response_fused`.
+The single-pass fused variant is `rsd_response_fused`. It is a different detector,
+not a faster equivalent: with one accumulator for all radii, its peaks can lie
+elsewhere. On the ring-grid test image only 3 of 60 fused FRST proposals fall
+within 2 px of the unfused ones. Validate on your images before switching.
 
 ### Several radius bands over one gradient
 
@@ -154,6 +157,7 @@ off and for any number of threads.
 
 ## Reference
 
-Barnes, N., Zelinsky, A., Fletcher, L.S. "Real-time radial symmetry for speed
-sign detection." *IEEE Intelligent Vehicles Symposium*, 566--571 (2008).
-doi:[10.1109/IVS.2008.4621217](https://doi.org/10.1109/IVS.2008.4621217)
+Barnes, N., Zelinsky, A., Fletcher, L.S. "Real-time speed sign detection using
+the radial symmetry detector." *IEEE Transactions on Intelligent Transportation
+Systems* **9**(2), 322--332 (2008).
+doi:[10.1109/TITS.2008.922935](https://doi.org/10.1109/TITS.2008.922935)

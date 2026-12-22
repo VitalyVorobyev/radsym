@@ -40,7 +40,7 @@ let image = ImageView::from_slice(&data, size, size).unwrap();
 let config = DetectCirclesConfig::for_radii([9, 10, 11])
     .polarity(Polarity::Bright)
     .radius_hint(10.0)
-    .min_score(0.2);
+    .min_score(0.7);
 let detections = detect_circles(&image, &config).unwrap();
 
 for det in &detections {
@@ -65,18 +65,17 @@ fused `frst_response_fused` / `rsd_response_fused`), `extract_proposals`,
 
 ## Modules
 
-- `core`: image views, geometry, gradients, NMS, pyramids, Kåsa circle fit,
-  errors
+- `core`: image views, geometry, gradients, NMS, pyramids, errors
 - `propose`: FRST, RSD, proposal extraction, homography-aware proposal tools
-- `support`: annulus sampling, support evidence, support scoring
+- `support`: annulus sampling and support scoring
 - `refine`: radial center, circle refinement, ellipse refinement
 - `diagnostics`: response heatmaps, overlays, detection diagnostics
 - `affine`: experimental affine-aware extensions behind the `affine` feature
 
 The crate root carries the common detect-score-refine contract. Low-level
-helpers stay under their module paths — circle fitting under
-`core::circle_fit`, pyramids under `core::pyramid`, raw support evidence under
-`support::evidence`, and visualization under `diagnostics`.
+helpers stay under their module paths — pyramids under `core::pyramid`,
+non-maximum suppression under `core::nms`, and visualization under
+`diagnostics`.
 
 Most config and result structs are `#[non_exhaustive]`: construct them via
 `Config::default()` plus field assignment rather than struct literals.
@@ -85,12 +84,26 @@ Most config and result structs are `#[non_exhaustive]`: construct them via
 
 - `rayon`: parallel multi-radius proposal computation
 - `image-io`: PNG and JPEG image loading via `image`
-- `tracing`: structured instrumentation
+- `tracing`: log events from the pyramid dependency; radsym itself emits none yet
 - `affine`: experimental affine-aware extensions
 - `serde`: serialization for configs and results
 - `schemars`: `JsonSchema` for the detection config types (implies `serde`)
 - `unsafe-opt`: unchecked-indexing fast paths in the voting hot loops
   (RSD/FRST scatter); identical output to the safe build
+
+## Known limitations
+
+- **The support score is a ranking, not a probability.** It ignores edge
+  strength and polarity: circles in pure noise score 0.58 to 0.76, a clean disc
+  0.99 and a noisy one about 0.88. Set `min_score` from your own images; values
+  below 0.6 reject almost nothing.
+- **Detections can carry a failed refinement.** Check `status`: only `Converged`
+  means that the circle was refined.
+- **Near-duplicates are not merged.** Several proposals can converge to the same
+  circle.
+- **`gradient_threshold` is in input units**, so it depends on bit depth.
+- **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the
+  simplest way to speed up detection.
 
 ## Conventions
 

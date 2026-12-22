@@ -23,14 +23,14 @@ use radsym::{DetectCirclesConfig, Polarity};
 let config = DetectCirclesConfig::for_radii([9, 10, 11])
     .polarity(Polarity::Bright)
     .radius_hint(10.0)
-    .min_score(0.2);
+    .min_score(0.7);
 ```
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `radii` | `Vec<u32>` | `[3, 5, 7, 9, 11]` | Candidate FRST voting radii (pixels). Source of truth for the radii the pipeline votes over |
 | `polarity` | `Polarity` | `Both` | Which polarity to detect |
-| `radius_hint` | `f32` | `10.0` | Expected radius used as the initial circle hypothesis |
+| `radius_hint` | `f32` | `10.0` | Radius used when the image gives a proposal no radius of its own |
 | `min_score` | `f32` | `0.0` | Minimum support score to keep a detection |
 | `gradient_operator` | `GradientOperator` | `Sobel` | Gradient operator for the pipeline |
 | `advanced` | `DetectCirclesAdvanced` | (see below) | Advanced per-stage configuration |
@@ -136,8 +136,8 @@ Stable fields:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `annulus_margin` | `f32` | `0.3` | Annulus width as fraction of radius |
-| `radial_center` | `RadialCenterConfig` | (see above) | Sub-step center config |
+| `annulus_margin` | `f32` | `0.3` | Search range around the radius, as a fraction of it |
+| `radial_center` | `RadialCenterConfig` | (see above) | Center fit; `patch_radius` is not used here |
 | `sampling` | `AnnulusSamplingConfig` | (see above) | Sub-step sampling config |
 
 ### EllipseRefineConfig
@@ -193,8 +193,7 @@ the radial-search factors) live on the `advanced` sub-config — set them as,
 e.g., `config.advanced.ray_count = ...`.
 
 **Small targets (radius < 10 px):**
-Use tight radii in FrstConfig (e.g., `[3, 5, 7]`), reduce `patch_radius` in
-RadialCenterConfig, and lower `advanced.normal_search_half_width` in
+Use tight radii in FrstConfig (e.g., `[3, 5, 7]`) and lower `advanced.normal_search_half_width` in
 EllipseRefineConfig.
 
 **Noisy images:**
@@ -203,12 +202,10 @@ noise. Increase `smoothing_factor` for broader peaks that survive noise.
 
 **High-precision localization:**
 Increase `advanced.ray_count` in EllipseRefineConfig for denser angular
-sampling. Decrease `convergence_tol` to force more refinement iterations. Use a
-larger `patch_radius` in RadialCenterConfig.
+sampling. Decrease `convergence_tol` to force more refinement iterations.
 
 **Real-time budgets:**
-Use RsdConfig instead of FrstConfig for faster proposal generation, or the
-fused `frst_response_fused` / `rsd_response_fused` variants. Set
+Raise `gradient_threshold`, use fewer radii, or enable the `rayon` feature. Set
 `max_detections` in NmsConfig to limit downstream work. Reduce
 `advanced.ray_count` and `max_iterations` in refinement configs.
 

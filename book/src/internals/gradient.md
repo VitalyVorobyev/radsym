@@ -2,18 +2,15 @@
 
 ## Overview
 
-The gradient module provides Sobel-based image gradient computation, which is
+The gradient module provides Sobel and Scharr image gradients, which are
 the first step in nearly every radsym pipeline. All proposal and refinement
 algorithms operate on the precomputed gradient field rather than the raw image.
 
-## Sobel 3x3 operator
+## Operators
 
-Two functions are provided:
-
-- `sobel_gradient` -- accepts an `ImageView<u8>` (8-bit grayscale).
-- `sobel_gradient_f32` -- accepts an `ImageView<f32>` (floating-point).
-
-Both apply the standard 3x3 Sobel kernels:
+`sobel_gradient` and `scharr_gradient` accept `u8`, `u16` and `f32` images;
+`compute_gradient` selects between them with a `GradientOperator`. Scharr is more
+isotropic. The Sobel kernels are:
 
 $$G_x = \begin{bmatrix} -1 & 0 & +1 \\ -2 & 0 & +2 \\ -1 & 0 & +1 \end{bmatrix}, \qquad
   G_y = \begin{bmatrix} -1 & -2 & -1 \\ 0 & 0 & 0 \\ +1 & +2 & +1 \end{bmatrix},$$
@@ -39,4 +36,6 @@ use.
 
 Border pixels (the outermost 1-pixel ring) are set to zero, since the 3x3
 kernel requires a 1-pixel neighborhood that is not available at the boundary.
-This is consistent across both `u8` and `f32` variants.
+
+Pixels next to a NaN or infinite input value get a zero gradient too, so an
+invalid pixel cannot spread through the running sums of the response blur.

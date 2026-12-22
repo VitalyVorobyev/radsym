@@ -9,6 +9,10 @@ longer converge to a single center at a single radius. GFRS recovers the
 detection by warping gradient directions through a set of affine maps before
 voting.
 
+> **Experimental, and known to be wrong.** The current vote offset has a fixed
+> length, so the votes of an elongated ellipse do not meet in its center. Use it
+> for experiments only; the fix is planned for 0.6.0.
+
 ## Algorithm
 
 For a sampled set of 2D affine transformations $\{A_k\}$:
@@ -55,4 +59,4 @@ radsym = { version = "...", features = ["affine"] }
 Ni, K., Singh, M., Bahlmann, C. "Fast radial symmetry detection under affine
 transformations." *IEEE Conference on Computer Vision and Pattern Recognition
 (CVPR)*, 932--939 (2012).
-doi:[10.1109/CVPR.2012.6247767](https://doi.org/10.1109/CVPR.2012.6247767)
+doi:[10.1109/CVPR.2012.6247768](https://doi.org/10.1109/CVPR.2012.6247768)

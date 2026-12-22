@@ -108,7 +108,8 @@ pub struct RerankedProposal {
     pub size_prior: Scalar,
     /// Mild Gaussian image-center prior in `[0, 1]`.
     pub center_prior: Scalar,
-    /// Final reranking score.
+    /// Final reranking score in `[0, 1]`: edge strength relative to the
+    /// strongest gradient of the image, times coverage and the two priors.
     pub total_score: Scalar,
 }
 
@@ -228,19 +229,20 @@ fn strongest_edge_along_ray(
         scores.push(score);
     }
 
+    // Peaks are found on the smoothed profile: held against its raw neighbors, the
+    // smoothed value of an edge spread over two samples is never a maximum.
+    let last = scores.len().checked_sub(1)?;
+    let smooth: Vec<Scalar> = (0..=last)
+        .map(|i| {
+            0.25 * scores[i.saturating_sub(1)] + 0.5 * scores[i] + 0.25 * scores[(i + 1).min(last)]
+        })
+        .collect();
     let mut best = None;
     let mut best_score = 0.0;
-    for i in 0..scores.len() {
-        let prev = if i > 0 { scores[i - 1] } else { scores[i] };
-        let next = if i + 1 < scores.len() {
-            scores[i + 1]
-        } else {
-            scores[i]
-        };
-        let smooth = 0.25 * prev + 0.5 * scores[i] + 0.25 * next;
-        let is_peak = (i == 0 || smooth >= prev) && (i + 1 == scores.len() || smooth >= next);
-        if is_peak && smooth > best_score {
-            best_score = smooth;
+    for (i, &value) in smooth.iter().enumerate() {
+        let is_peak = value >= smooth[i.saturating_sub(1)] && value >= smooth[(i + 1).min(last)];
+        if is_peak && value > best_score {
+            best_score = value;
             best = Some(i);
         }
     }
@@ -331,8 +333,7 @@ fn circle_support_score(
 }
 
 fn fit_circle_from_points(points: &[(PixelCoord, Scalar)]) -> Option<Circle> {
-    let (coords, weights): (Vec<_>, Vec<_>) = points.iter().copied().unzip();
-    crate::core::circle_fit::fit_circle_weighted(&coords, &weights)
+    crate::core::circle_fit::fit_circle_weighted(points.iter().copied())
 }
 
 fn fit_rectified_circle(
@@ -600,6 +601,10 @@ pub fn rerank_proposals_homography(
     let gx_view = gradient.gx();
     let gy_view = gradient.gy();
     let ray_count = config.advanced.ray_count.max(16);
+    // Edge strengths are in gradient units; relative to the strongest gradient
+    // of the image the score stays in `[0, 1]` and orders the candidates at any
+    // contrast and bit depth.
+    let edge_scale = gradient.max_magnitude().max(Scalar::MIN_POSITIVE).recip();
     let mut reranked = Vec::with_capacity(proposals.len());
 
     for proposal in proposals {
@@ -640,7 +645,8 @@ pub fn rerank_proposals_homography(
             gradient.height(),
             config.advanced.center_prior_sigma_fraction,
         );
-        let total_score = (edge_score * coverage * size_prior * center_prior).clamp(0.0, 1.0);
+        let total_score =
+            (edge_score * edge_scale * coverage * size_prior * center_prior).clamp(0.0, 1.0);
 
         reranked.push(RerankedProposal {
             proposal: proposal.clone(),
@@ -788,6 +794,29 @@ mod tests {
         let dy = best.proposal.seed.position.y - 63.0;
         assert!((dx * dx + dy * dy).sqrt() < 2.0);
         assert!(best.total_score > reranked[1].total_score);
+    }
+
+    #[test]
+    fn an_edge_spread_over_two_samples_is_found() {
+        let samples: Vec<_> = [(13, 10.0), (14, 65.0), (15, 55.0), (18, 2.0)]
+            .iter()
+            .flat_map(|&(x, g)| [(x, 10, g, 0.0), (x, 11, g, 0.0)])
+            .collect();
+        let gradient = gradient_field_from_samples(30, 30, &samples);
+        let edge = strongest_edge_along_ray(
+            gradient.gx(),
+            gradient.gy(),
+            PixelCoord::new(10.0, 10.0),
+            1.0,
+            0.0,
+            1.0,
+            10.0,
+            0.0,
+            0.0,
+            0,
+        )
+        .unwrap();
+        assert_eq!(edge.point.x, 14.0);
     }
 
     #[test]

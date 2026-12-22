@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>radsym · Performance</title>
-<meta name="description" content="Per-image, per-stage timing for the radsym detect_circles pipeline, plus voting-backend throughput and refinement cost — measured, not claimed." />
+<meta name="description" content="Per-stage timing of radsym detections, voting throughput and refinement cost." />
 <link rel="icon" type="image/svg+xml" href="../img/vv-logo.svg" />
 <style>
   :root {
@@ -43,7 +43,7 @@
   .card { background: var(--card); border: 1px solid var(--edge); border-radius: 14px;
     padding: 20px 22px; margin-bottom: 16px; }
   .imgcard h3 { margin: 0 0 2px; font-size: 18px; }
-  .imgcard .preview { display: block; width: 100%; max-width: 100%; height: auto;
+  .imgcard .preview { display: block; max-width: 100%; max-height: 420px; height: auto;
     border-radius: 10px; border: 1px solid var(--edge); margin: 0 0 14px; background: var(--track); }
   .imgcard .file { color: var(--muted); font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
   .imgcard .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0 14px; font-size: 12.5px; color: var(--muted); }
@@ -53,7 +53,7 @@
   .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: 0 0 12px; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .sw { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
-  .barrow { display: grid; grid-template-columns: 132px 1fr 118px; align-items: center; gap: 12px; margin: 6px 0; }
+  .barrow { display: grid; grid-template-columns: 132px 1fr 150px; align-items: center; gap: 12px; margin: 6px 0; }
   .barrow .bl { font-size: 12.5px; color: var(--muted); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .track { background: var(--track); border-radius: 6px; height: 18px; position: relative; overflow: hidden;
     border: 1px solid rgba(255,255,255,.04); }
@@ -76,20 +76,18 @@
   <a class="back" href="../">&larr; radsym</a>
   <header class="top">
     <h1>Performance</h1>
-    <div class="sub">Where the milliseconds go in <code>detect_circles</code>, measured per image rather than
-      claimed in aggregate. The five-radius FRST voting pass dominates; the gradient is computed once and reused by
-      scoring and refinement, so those stages stay cheap even when proposals are plentiful.</div>
+    <div class="sub">Where the milliseconds go, measured per image on a single thread. Voting dominates when there are
+      few proposals; scoring and refinement take over when there are many.</div>
   </header>
   <div class="chips" id="chips"></div>
 
   <h2>Per-image stage breakdown</h2>
-  <div class="desc">Per-stage p50 of the <code>detect_circles</code> pipeline, decomposed exactly as
-    <code>run_detection</code> runs it: <b>gradient</b> (Sobel, once) &rarr; <b>voting</b> (FRST, once) &rarr;
-    <b>extract</b> (NMS proposals) &rarr; <b>score</b> (every proposal) &rarr; <b>refine</b> (accepted proposals
-    only). Each bar is normalised to its image's total; absolute per-stage milliseconds are listed beneath it.</div>
+  <div class="desc">Median time per stage: <b>gradient</b> &rarr; <b>voting</b> &rarr; <b>extract</b> (non-maximum
+    suppression) &rarr; <b>score</b> (every proposal) &rarr; <b>refine</b> (accepted proposals). The disk runs
+    <code>detect_circles</code> with FRST; the other two vote with RSD and fit ellipses.</div>
   <div class="legend">
     <span><i class="sw" style="background:var(--amber)"></i> gradient</span>
-    <span><i class="sw" style="background:var(--blue)"></i> voting (FRST)</span>
+    <span><i class="sw" style="background:var(--blue)"></i> voting</span>
     <span><i class="sw" style="background:var(--teal)"></i> extract (NMS)</span>
     <span><i class="sw" style="background:var(--green)"></i> score</span>
     <span><i class="sw" style="background:var(--rose)"></i> refine</span>
@@ -105,13 +103,7 @@
   <div id="refine-section">
     <h2>Refinement cost</h2>
     <p class="desc" id="refine-desc"></p>
-    <div class="card"><table id="refinement"><thead><tr><th>Operation</th><th class="num">p50 (µs)</th><th>Notes</th></tr></thead><tbody></tbody></table></div>
-  </div>
-
-  <h2>End-to-end latency</h2>
-  <div class="card">
-    <p class="desc" id="e2e-desc"></p>
-    <table id="e2e"><thead><tr><th>Image</th><th></th><th class="num">p50 (ms)</th></tr></thead><tbody></tbody></table>
+    <div class="card"><table id="refinement"><thead><tr><th>Operation</th><th class="num" style="text-align:right">Median, <span style="text-transform:none">µs</span></th><th>Notes</th></tr></thead><tbody></tbody></table></div>
   </div>
 
   <div class="foot" id="foot"></div>
@@ -163,7 +155,7 @@ function renderImageCard(img) {
   // Five-stage stacked bar (gradient → voting → extract → score → refine).
   const stages = [
     { label: "gradient", v: img.gradient_ms, color: C.gradient },
-    { label: "voting (FRST)", v: img.voting_ms, color: C.voting },
+    { label: "voting", v: img.voting_ms, color: C.voting },
     { label: "extract (NMS)", v: img.extract_ms, color: C.extract },
     { label: "score", v: img.score_ms, color: C.score },
     { label: "refine", v: img.refine_ms, color: C.refine },
@@ -171,7 +163,7 @@ function renderImageCard(img) {
   const total = stages.reduce((a, s) => a + s.v, 0) || 1;
   card.appendChild(bar("stage p50",
     stages.map(s => ({ v: s.v, color: s.color })),
-    fmt(total, 2) + ' <span class="mut">ms total</span>', total));
+    fmt(img.end_to_end_ms, 2) + ' <span class="mut">ms total</span>', total));
 
   // Absolute per-stage milliseconds.
   const detail = document.createElement("div"); detail.className = "meta"; detail.style.marginTop = "10px";
@@ -237,7 +229,7 @@ function render(data) {
     ["rustc", shortRustc(m.rustc)],
     ["git", m.git_sha + (m.git_dirty ? "*" : "")],
     ["date", (m.generated || "").slice(0, 10)],
-    ["detect_circles", "×" + m.repeats + " reps"],
+    ["median of", m.repeats + " runs"],
     ["threads", m.threads || "single"]
   ].map(([k, v]) => '<span class="chip">' + (k ? k + " " : "") + "<b>" + v + "</b></span>").join("");
 
@@ -246,15 +238,6 @@ function render(data) {
 
   renderThroughput(data);
   renderRefinement(data);
-
-  document.getElementById("e2e-desc").textContent = data.end_to_end.desc;
-  const e2e = document.querySelector("#e2e tbody");
-  data.end_to_end.frames.forEach(f => {
-    const tr = document.createElement("tr");
-    tr.innerHTML = "<td><code>" + f.file + "</code></td><td class='mut' style='color:var(--muted)'>" +
-      (f.note || "") + "</td><td class='num'>" + f.ms.toFixed(2) + "</td>";
-    e2e.appendChild(tr);
-  });
 
   document.getElementById("foot").innerHTML =
     "Measured with <code>" + m.source + "</code> on <b style='color:var(--ink)'>" + m.cpu +

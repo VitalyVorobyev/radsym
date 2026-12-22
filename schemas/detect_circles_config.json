@@ -28,7 +28,7 @@
       "default": "Both"
     },
     "radius_hint": {
-      "description": "Approximate expected radius used as the initial circle hypothesis,\nin pixels; must be greater than 0.\n\nUsed for scoring and refinement when a proposal has no per-proposal\nradius from the FRST scale map.",
+      "description": "Approximate expected radius used as the initial circle hypothesis,\nin pixels; must be greater than 0.\n\nFallback for scoring and refinement when no circular edge is found around\na proposal within the range of `radii`.",
       "type": "number",
       "format": "float",
       "default": 10.0,
@@ -269,7 +269,7 @@
       "type": "object",
       "properties": {
         "radius": {
-          "description": "Suppression radius in pixels (half-window size); must be at least 1.\n\nA peak must be strictly greater than every pixel within this distance.\nThe window `2 * radius + 1` must fit inside the image, otherwise no\nproposals are returned.",
+          "description": "Suppression radius in pixels (half-window size); must be at least 1.\n\nA peak must be the largest value within this distance.\nThe window `2 * radius + 1` must fit inside the image, otherwise no\nproposals are returned.",
           "type": "integer",
           "format": "uint",
           "minimum": 1,
@@ -365,7 +365,7 @@
           "default": 10
         },
         "convergence_tol": {
-          "description": "Convergence tolerance: stop when center shift < this (pixels); must be\ngreater than 0.",
+          "description": "Convergence tolerance: stop when both the center and the radius\nmove by less than this (pixels); must be greater than 0.",
           "type": "number",
           "format": "float",
           "default": 0.1,
@@ -401,14 +401,14 @@
       "type": "object",
       "properties": {
         "annulus_margin": {
-          "description": "Fractional annulus margin around the hypothesized radius, used to\nre-estimate the radius each iteration; must be greater than 0.\nE.g., 0.3 samples from `0.7*r` to `1.3*r`.",
+          "description": "Fractional annulus margin around the hypothesized radius; must be\ngreater than 0. E.g., 0.3 searches the radius from `0.7*r` to `1.3*r` of\nthe initial `r`. The center is first fitted to that same band, then to one\nhalf as wide around the current `r`.",
           "type": "number",
           "format": "float",
           "default": 0.3,
           "exclusiveMinimum": 0.0
         },
         "radial_center": {
-          "description": "Radial center config for center refinement sub-step.",
+          "description": "Radial center config for center refinement sub-step.\n\nOnly `gradient_threshold` applies: the fit covers the annulus around the\ncircle, so `patch_radius` is ignored.",
           "$ref": "#/$defs/RadialCenterConfig",
           "default": {
             "patch_radius": 12,
@@ -416,7 +416,7 @@
           }
         },
         "sampling": {
-          "description": "Annulus sampling config for radius estimation.",
+          "description": "Annulus sampling config for radius estimation.\n\nOnly `num_angular_samples` applies: the radial step is fixed at 0.5 px or\nfiner.",
           "$ref": "#/$defs/AnnulusSamplingConfig",
           "default": {
             "num_angular_samples": 64,

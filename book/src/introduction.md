@@ -42,11 +42,12 @@ Detection follows a propose-score-refine architecture:
    around the hypothesized circle or ellipse. The resulting score combines a
    *ringness* metric (gradient alignment) with *angular coverage* (how much of
    the circumference has evidence). The scoring functions return a
-   `SupportScoreBreakdown` with these components; the compact `SupportScore`
-   carries just the headline `total`.
+   `SupportScore` with the headline `total`; their `_detailed` variants return
+   the components as well.
 3. **Refine.** Surviving hypotheses are refined to subpixel accuracy using the
-   Parthasarathy radial center algorithm for center position and iterative
-   least-squares fitting for radius and ellipse parameters.
+   Parthasarathy radial center algorithm for the center, the peak of the mean
+   radial gradient for the radius, and iterative least-squares fitting for
+   ellipses.
 
 For the common case of detecting circles in a single image, the convenience
 function `detect_circles` wraps all three stages into one call, configurable

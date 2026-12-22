@@ -6,12 +6,11 @@ Support scoring quantifies how strongly local image evidence supports a
 geometric hypothesis (circle or ellipse), used to rank hypotheses and reject
 weak detections.
 
-`score_circle_support` and `score_ellipse_support` return a
-`SupportScoreBreakdown`, which exposes the headline `total` alongside its
-`ringness`, `angular_coverage`, and `is_degenerate` components. The compact
-`SupportScore` carries only `total` — it is the result-tier score stored on
-each `CircleDetection`. Convert a breakdown to it with
-`SupportScoreBreakdown::score` or the `From` impl. In the one-call
+`score_circle_support` and `score_ellipse_support` return a `SupportScore`,
+which carries only `total` and is also stored on each `CircleDetection`.
+`score_circle_support_detailed` and `score_ellipse_support_detailed` return a
+`SupportScoreBreakdown`, which exposes `total` alongside its `ringness`,
+`angular_coverage`, and `is_degenerate` components. In the one-call
 `detect_circles` pipeline the full breakdowns are surfaced through the
 diagnostics channel (`detect_circles_with_diagnostics`).
 
@@ -25,16 +24,17 @@ is the mean absolute radial alignment across all valid gradient samples:
 $$\text{ringness} = \frac{1}{N} \sum_{i=1}^{N} |a_i|,$$
 
 where $a_i$ is the radial alignment of the $i$-th sample (see
-[annulus sampling](annulus-sampling.md)). A value near 1.0 indicates strong
-ring-like support; values near 0.0 indicate random or tangential gradients.
+[annulus sampling](annulus-sampling.md)). A value near 1.0 indicates
+ring-like support and 0.0 purely tangential gradients. Randomly oriented
+gradients average $2/\pi \approx 0.64$, not 0: the score measures direction only,
+not edge strength.
 
 ### Angular coverage
 
 The **angular_coverage** component measures what fraction of the angular range
-$[0, 2\pi)$ is covered by sufficiently strong gradient responses. The annulus
-is divided into angular bins, and each bin is considered "covered" if at least
-one sample in that bin has a gradient magnitude above a threshold. Coverage is
-the fraction of covered bins.
+$[0, 2\pi)$ is covered by radially aligned gradients. The annulus is divided
+into angular bins, and a bin is "covered" if at least one sample in it has an
+alignment $|a_i| > 0.5$. Coverage is the fraction of covered bins.
 
 This component guards against the case where a few strong edge fragments
 dominate the ringness score despite most of the ring being absent.
@@ -47,6 +47,14 @@ $$\text{total} = \text{clamp}\bigl(w_r \cdot \text{ringness} + w_c \cdot \text{c
 
 where $w_r$ = `weight_ringness` (default 0.6) and $w_c$ = `weight_coverage`
 (default 0.4).
+
+### Choosing a threshold
+
+Because noise is direction-random rather than direction-free, circles in pure
+noise score 0.58 to 0.76 (median 0.65). A clean disc scores about 0.99, and one
+with a contrast of 120 gray levels and a noise of 5 about 0.88. A useful
+`min_score` lies between the two; take it from your own images. Bright and dark targets score the
+same.
 
 ## Degeneracy detection
 

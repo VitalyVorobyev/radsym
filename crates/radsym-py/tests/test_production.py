@@ -80,3 +80,45 @@ def test_invalid_config_raises_actionable_error():
     )
     with pytest.raises(ValueError):
         radsym.detect_circles(img, cfg)
+
+
+def _layouts(image):
+    """The same picture in every memory layout numpy can hand over."""
+    padded = np.zeros((image.shape[0] * 2, image.shape[1] * 3), dtype=image.dtype)
+    padded[::2, ::3] = image
+    return {
+        "c": np.ascontiguousarray(image),
+        "fortran": np.asfortranarray(image),
+        "transposed": np.ascontiguousarray(image.T).T,
+        "strided": padded[::2, ::3],
+        "flipped": np.ascontiguousarray(image[::-1, ::-1])[::-1, ::-1],
+    }
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16, np.float32])
+def test_memory_layout_does_not_change_results(dtype):
+    yy, xx = np.mgrid[0:90, 0:140]
+    image = (200 * (np.hypot(xx - 100, yy - 40) <= 12)).astype(dtype)
+    config = radsym.DetectCirclesConfig(radii=[11, 12, 13], polarity="bright")
+    results = {
+        name: [
+            (d.hypothesis.center, d.hypothesis.radius, d.score)
+            for d in radsym.detect_circles(array, config)
+        ]
+        for name, array in _layouts(image).items()
+    }
+    (x, y), radius, _ = results["c"][0]
+    assert abs(x - 100) < 0.2 and abs(y - 40) < 0.2 and abs(radius - 12) < 0.5
+    for name, found in results.items():
+        assert found == results["c"], name
+
+
+def test_refinement_options_are_applied():
+    yy, xx = np.mgrid[0:96, 0:96]
+    gradient = radsym.sobel_gradient((200 * (np.hypot(xx - 48, yy - 48) <= 20)).astype(np.uint8))
+    seed = radsym.Circle((51.0, 48.0), 20.0)
+    assert radsym.refine_circle(gradient, seed).status == "converged"
+    tight = radsym.CircleRefineConfig(max_center_drift=0.05)
+    assert radsym.refine_circle(gradient, seed, tight).status == "out_of_bounds"
+    with pytest.raises(ValueError):
+        radsym.refine_circle(gradient, seed, radsym.CircleRefineConfig(max_center_drift=0.0))

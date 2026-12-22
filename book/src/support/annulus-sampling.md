@@ -10,9 +10,7 @@ supports the hypothesis.
 Annulus sampling is an *internal stage* of support scoring: the sampling
 routines themselves are crate-private. Callers invoke it indirectly through
 `score_circle_support` / `score_ellipse_support`, which is configured via the
-`AnnulusSamplingConfig` carried by `ScoringConfig`. The resulting
-`SupportEvidence` is a diagnostic type, available under
-`radsym::support::evidence`.
+`AnnulusSamplingConfig` carried by `ScoringConfig`.
 
 ## Sampling strategy
 
@@ -54,10 +52,8 @@ Two sampling strategies back the scoring functions:
   stretching sample placement along the appropriate axes. Used by
   `score_ellipse_support`.
 
-Both produce a `SupportEvidence` struct containing the individual gradient
-samples (`GradientSample`), the total sample count, and the mean gradient
-alignment. `SupportEvidence` and `GradientSample` are diagnostic types exposed
-under `radsym::support::evidence`.
+Both produce the individual gradient samples, their count, and the mean gradient
+alignment.
 
 ## Configuration
 

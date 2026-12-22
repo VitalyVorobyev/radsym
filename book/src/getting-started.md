@@ -10,16 +10,16 @@ radsym = "0.5"
 ```
 
 By default, no optional features are enabled. The core detection pipeline works
-out of the box with zero additional dependencies beyond `nalgebra` and
-`thiserror`.
+out of the box; its only dependencies are `nalgebra`, `thiserror` and
+`box-image-pyramid`.
 
 ## Feature Flags
 
 | Flag | What it enables |
 |------|-----------------|
-| `rayon` | Parallel multi-radius FRST voting and batch scoring via Rayon |
+| `rayon` | Parallel proposal voting via Rayon |
 | `image-io` | `load_grayscale` file I/O and `save_diagnostic` export via the `image` crate |
-| `tracing` | Structured log spans and events via the `tracing` crate |
+| `tracing` | Log events from the pyramid dependency; radsym itself emits none yet |
 | `affine` | Experimental affine-aware extensions (GFRS, Ni et al. CVPR 2012) |
 | `serde` | `Serialize` / `Deserialize` derives on all config and result types |
 | `schemars` | `JsonSchema` for the detection config types (implies `serde`); schema in `schemas/detect_circles_config.json` |
@@ -47,7 +47,7 @@ let image = ImageView::from_slice(&pixel_data, width, height).unwrap();
 let config = DetectCirclesConfig::for_radii([15, 16, 17, 18, 19, 20])
     .polarity(Polarity::Bright)
     .radius_hint(18.0)
-    .min_score(0.3);
+    .min_score(0.7);
 
 let detections = detect_circles(&image, &config).unwrap();
 for det in &detections {
@@ -102,12 +102,12 @@ nms.radius = 5;
 nms.max_detections = 10;
 let proposals = extract_proposals(&response, &nms, Polarity::Bright);
 
-// 5. Score and refine each proposal. score_circle_support returns a
-//    SupportScoreBreakdown; `.total` is the headline score.
+// 5. Score and refine each proposal. score_circle_support returns the total;
+//    score_circle_support_detailed also returns its components.
 for proposal in &proposals {
     let circle = Circle::new(proposal.seed.position, 18.0);
     let score = score_circle_support(&gradient, &circle, &ScoringConfig::default());
-    if score.total > 0.3 {
+    if score.total > 0.7 {
         let result = refine_circle(&gradient, &circle, &CircleRefineConfig::default());
         // result.hypothesis contains the refined Circle
     }

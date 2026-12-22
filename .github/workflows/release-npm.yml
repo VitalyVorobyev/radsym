@@ -6,8 +6,15 @@ on:
       - "v*"
 
 jobs:
+  verify:
+    name: Verify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   publish-wasm:
     name: Build & publish WASM package
+    needs: verify
     runs-on: ubuntu-latest
 
     environment: npm

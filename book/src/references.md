@@ -4,7 +4,7 @@
 
 2. Loy, G. and Zelinsky, A. "A fast radial symmetry transform for detecting points of interest." *European Conference on Computer Vision (ECCV)*, 358--368 (2002). doi:[10.1007/3-540-47969-4_24](https://doi.org/10.1007/3-540-47969-4_24)
 
-3. Barnes, N., Zelinsky, A., Fletcher, L.S. "Real-time radial symmetry for speed sign detection." *IEEE Intelligent Vehicles Symposium*, 566--571 (2008). doi:[10.1109/IVS.2008.4621217](https://doi.org/10.1109/IVS.2008.4621217)
+3. Barnes, N., Zelinsky, A., Fletcher, L.S. "Real-time speed sign detection using the radial symmetry detector." *IEEE Transactions on Intelligent Transportation Systems* **9**(2), 322--332 (2008). doi:[10.1109/TITS.2008.922935](https://doi.org/10.1109/TITS.2008.922935)
 
 4. Parthasarathy, R. "Rapid, accurate particle tracking by calculation of radial symmetry centers." *Nature Methods* **9**, 724--726 (2012). doi:[10.1038/nmeth.2071](https://doi.org/10.1038/nmeth.2071)
 
@@ -12,6 +12,8 @@
 
 6. Fitzgibbon, A., Pilu, M., Fisher, R. "Direct least squares fitting of ellipses." *IEEE Transactions on Pattern Analysis and Machine Intelligence* **21**(5), 476--480 (1999). doi:[10.1109/34.765658](https://doi.org/10.1109/34.765658)
 
-7. Ni, K., Singh, M., Bahlmann, C. "Fast radial symmetry detection under affine transformations." *IEEE Conference on Computer Vision and Pattern Recognition (CVPR)*, 932--939 (2012). doi:[10.1109/CVPR.2012.6247767](https://doi.org/10.1109/CVPR.2012.6247767)
+7. Ni, K., Singh, M., Bahlmann, C. "Fast radial symmetry detection under affine transformations." *IEEE Conference on Computer Vision and Pattern Recognition (CVPR)*, 932--939 (2012). doi:[10.1109/CVPR.2012.6247768](https://doi.org/10.1109/CVPR.2012.6247768)
 
 8. Wells, W.M. "Efficient synthesis of Gaussian filters by cascaded uniform filters." *IEEE Transactions on Pattern Analysis and Machine Intelligence* **8**(2), 234--239 (1986). doi:[10.1109/TPAMI.1986.4767776](https://doi.org/10.1109/TPAMI.1986.4767776)
+
+9. Canny, J. "A computational approach to edge detection." *IEEE Transactions on Pattern Analysis and Machine Intelligence* **8**(6), 679--698 (1986). doi:[10.1109/TPAMI.1986.4767851](https://doi.org/10.1109/TPAMI.1986.4767851)

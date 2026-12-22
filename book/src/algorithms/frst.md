@@ -109,10 +109,16 @@ Which affected pixels participate depends on the target polarity:
 
 ## Implementation notes
 
-- **Gradient thresholding**: pixels with $|\mathbf{g}| < t$ (the
+- **Gradient thresholding**: pixels with zero gradient or $|\mathbf{g}| < t$ (the
   `gradient_threshold` parameter) are skipped entirely. This eliminates votes
   from flat regions and sensor noise, reducing computation and background
   clutter.
+- **Scale**: each radius is normalized by its own maximum, as in the ECCV 2002
+  paper. Responses of different radii are therefore not comparable, and the
+  strongest one favors small radii. `detect_circles` measures the radius from the
+  gradient profile around each proposal instead.
+- **Sign of $M_n$**: the paper subtracts the magnitude at $p_{-\text{ve}}$; this
+  implementation adds it, so with `Both` a dark center is a positive peak too.
 - **Rayon parallelism**: when the `rayon` feature is enabled, per-radius
   computation runs in parallel. The voting pass within each radius is
   sequential (accumulator writes are not atomic), but radius-level parallelism
@@ -169,7 +175,9 @@ let response_map = frst_response(&gradient, &config)?;
 ```
 
 For a fast magnitude-only proposal pass (no orientation accumulator or
-`alpha`), `frst_response_fused` evaluates all radii in a single pass.
+`alpha`), `frst_response_fused` evaluates all radii in a single pass. Its peaks
+can differ from those of `frst_response`; see
+[the note for RSD](rsd.md#api-usage).
 
 ## Reference
 

@@ -1,7 +1,7 @@
 //! Shared fused multi-radius voting used by the fused FRST/RSD passes and by
 //! the multi-band RSD pass.
 //!
-//! Every pixel whose gradient magnitude clears the threshold votes its
+//! Every pixel with a non-zero gradient that clears the threshold votes its
 //! magnitude at `round(±(gx, gy) / |g| * r)` for every radius `r`. The kernel
 //! ([`Voter::vote_rows`]) visits source pixels in raster order and, per pixel,
 //! radii in ascending order with the vote along the gradient before the one
@@ -242,7 +242,7 @@ impl<'a> Voter<'a> {
                 let gx = ld(self.gx, idx);
                 let gy = ld(self.gy, idx);
                 let mag_sq = gx * gx + gy * gy;
-                if mag_sq < self.thresh_sq {
+                if mag_sq < self.thresh_sq || mag_sq == 0.0 {
                     continue;
                 }
                 let mag = mag_sq.sqrt();
@@ -273,7 +273,7 @@ impl<'a> Voter<'a> {
                     let idx = y * w + x;
                     let (gx, gy) = (self.gx[idx], self.gy[idx]);
                     let mag_sq = gx * gx + gy * gy;
-                    if mag_sq < self.thresh_sq {
+                    if mag_sq < self.thresh_sq || mag_sq == 0.0 {
                         continue;
                     }
                     let mag = mag_sq.sqrt();

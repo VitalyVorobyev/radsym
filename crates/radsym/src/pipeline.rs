@@ -14,9 +14,10 @@ use crate::diagnostics::detection::{
     CircleDetectionDiagnostics, RejectedProposal, RejectionReason,
 };
 use crate::propose::extract::extract_proposals;
-use crate::propose::frst::{FrstConfig, FrstTuning, ScaledResponse, frst_response_scaled};
-use crate::refine::circle::{CircleRefineConfig, refine_circle};
+use crate::propose::frst::{FrstConfig, FrstTuning, frst_response};
+use crate::refine::circle::{CircleRefineConfig, refine_circle_with_polarity};
 use crate::refine::result::RefinementStatus;
+use crate::support::radial_profile::peak_radius;
 use crate::support::score::{
     ScoringConfig, SupportScore, SupportScoreBreakdown, score_circle_support_detailed,
 };
@@ -46,8 +47,8 @@ pub struct DetectCirclesConfig {
     /// Approximate expected radius used as the initial circle hypothesis,
     /// in pixels; must be greater than 0.
     ///
-    /// Used for scoring and refinement when a proposal has no per-proposal
-    /// radius from the FRST scale map.
+    /// Fallback for scoring and refinement when no circular edge is found around
+    /// a proposal within the range of `radii`.
     #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     #[cfg_attr(feature = "schemars", schemars(extend("x-unit" = "px")))]
     pub radius_hint: Scalar,
@@ -124,7 +125,7 @@ impl DetectCirclesConfig {
     /// let config = DetectCirclesConfig::for_radii([9, 10, 11])
     ///     .polarity(Polarity::Bright)
     ///     .radius_hint(10.0)
-    ///     .min_score(0.2);
+    ///     .min_score(0.7);
     /// ```
     pub fn for_radii(radii: impl IntoIterator<Item = u32>) -> Self {
         Self {
@@ -320,28 +321,40 @@ fn run_detection<P: SourcePixel>(
         .advanced
         .frst
         .to_frst_config(config.radii.clone(), config.polarity);
-    let ScaledResponse {
-        response,
-        scale_map,
-    } = frst_response_scaled(&gradient, &frst_config)?;
+    let response = frst_response(&gradient, &frst_config)?;
 
     let mut proposals = extract_proposals(&response, &config.advanced.nms, config.polarity);
 
-    // Propagate each proposal's winning radius (the radius whose single-radius
-    // FRST response peaked at that pixel) into its scale hint, so scoring and
-    // refinement use a per-proposal radius instead of one global `radius_hint`.
-    let scale_view = scale_map.view();
+    // Give each proposal its own radius: the strongest circular edge around it
+    // within the voted range. The per-radius FRST responses cannot tell, because
+    // each is normalized by its own maximum and so favors small radii.
+    let radius_range = (
+        config
+            .radii
+            .iter()
+            .min()
+            .map_or(0.0, |&r| r as Scalar - 1.0),
+        config
+            .radii
+            .iter()
+            .max()
+            .map_or(0.0, |&r| r as Scalar + 1.0),
+    );
     for proposal in &mut proposals {
-        let px = proposal.seed.position.x.round() as usize;
-        let py = proposal.seed.position.y.round() as usize;
-        proposal.scale_hint = scale_view.get(px, py).copied().filter(|&r| r > 0.0);
+        proposal.scale_hint = peak_radius(
+            &gradient,
+            proposal.seed.position,
+            radius_range,
+            config.polarity,
+            config.advanced.scoring.sampling.num_angular_samples,
+        );
     }
 
     let mut accepted: Vec<(CircleDetection, SupportScoreBreakdown)> = Vec::new();
     let mut rejected: Vec<RejectedProposal> = Vec::new();
 
     for proposal in &proposals {
-        // Use the proposal's winning radius when available, else the global hint.
+        // Use the proposal's own radius when available, else the global hint.
         let radius = proposal.scale_hint.unwrap_or(config.radius_hint);
         let circle = Circle::new(proposal.seed.position, radius);
         let breakdown = score_circle_support_detailed(&gradient, &circle, &config.advanced.scoring);
@@ -363,7 +376,12 @@ fn run_detection<P: SourcePixel>(
             continue;
         }
 
-        match refine_circle(&gradient, &circle, &config.advanced.refinement) {
+        match refine_circle_with_polarity(
+            &gradient,
+            &circle,
+            config.polarity,
+            &config.advanced.refinement,
+        ) {
             Ok(refined) => accepted.push((
                 Detection {
                     hypothesis: refined.hypothesis,

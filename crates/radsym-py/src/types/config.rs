@@ -166,6 +166,8 @@ impl PyNmsConfig {
 ///     min_samples: Minimum gradient samples to avoid degeneracy. Default: 8.
 ///     weight_ringness: Weight of gradient alignment in total score. Default: 0.6.
 ///     weight_coverage: Weight of angular coverage in total score. Default: 0.4.
+///     num_angular_samples: Angular samples around the annulus (at least 4). Default: 64.
+///     num_radial_samples: Radial samples across the annulus (at least 1). Default: 9.
 #[pyclass(name = "ScoringConfig", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyScoringConfig {
@@ -175,18 +177,29 @@ pub struct PyScoringConfig {
 #[pymethods]
 impl PyScoringConfig {
     #[new]
-    #[pyo3(signature = (annulus_margin=0.3, min_samples=8, weight_ringness=0.6, weight_coverage=0.4))]
+    #[pyo3(signature = (
+        annulus_margin=0.3,
+        min_samples=8,
+        weight_ringness=0.6,
+        weight_coverage=0.4,
+        num_angular_samples=64,
+        num_radial_samples=9
+    ))]
     fn new(
         annulus_margin: f32,
         min_samples: usize,
         weight_ringness: f32,
         weight_coverage: f32,
+        num_angular_samples: usize,
+        num_radial_samples: usize,
     ) -> Self {
         let mut inner = radsym::ScoringConfig::default();
         inner.annulus_margin = annulus_margin;
         inner.min_samples = min_samples;
         inner.weight_ringness = weight_ringness;
         inner.weight_coverage = weight_coverage;
+        inner.sampling.num_angular_samples = num_angular_samples;
+        inner.sampling.num_radial_samples = num_radial_samples;
         Self { inner }
     }
 
@@ -202,8 +215,12 @@ impl PyScoringConfig {
 ///
 /// Args:
 ///     max_iterations: Maximum refinement iterations. Default: 10.
-///     convergence_tol: Stop when center shift is below this (pixels). Default: 0.1.
+///     convergence_tol: Stop when center and radius move by less than this (pixels). Default: 0.1.
 ///     annulus_margin: Fractional annulus margin around the radius. Default: 0.3.
+///     max_center_drift: Maximum center shift from the initial circle, as a
+///         fraction of its radius. Default: 0.5.
+///     gradient_threshold: Minimum gradient magnitude used by the center fit. Default: 1e-4.
+///     num_angular_samples: Angular samples used to find the radius. Default: 64.
 #[pyclass(name = "CircleRefineConfig", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyCircleRefineConfig {
@@ -213,13 +230,30 @@ pub struct PyCircleRefineConfig {
 #[pymethods]
 impl PyCircleRefineConfig {
     #[new]
-    #[pyo3(signature = (max_iterations=10, convergence_tol=0.1, annulus_margin=0.3))]
-    fn new(max_iterations: usize, convergence_tol: f32, annulus_margin: f32) -> Self {
+    #[pyo3(signature = (
+        max_iterations=10,
+        convergence_tol=0.1,
+        annulus_margin=0.3,
+        max_center_drift=0.5,
+        gradient_threshold=1e-4,
+        num_angular_samples=64
+    ))]
+    fn new(
+        max_iterations: usize,
+        convergence_tol: f32,
+        annulus_margin: f32,
+        max_center_drift: f32,
+        gradient_threshold: f32,
+        num_angular_samples: usize,
+    ) -> Self {
         let mut advanced = radsym::CircleRefineAdvanced::default();
         advanced.annulus_margin = annulus_margin;
+        advanced.radial_center.gradient_threshold = gradient_threshold;
+        advanced.sampling.num_angular_samples = num_angular_samples;
         let mut inner = radsym::CircleRefineConfig::default();
         inner.max_iterations = max_iterations;
         inner.convergence_tol = convergence_tol;
+        inner.max_center_drift = max_center_drift;
         inner.advanced = advanced;
         Self { inner }
     }
@@ -244,6 +278,7 @@ impl PyCircleRefineConfig {
 ///     min_inlier_coverage: Minimum inlier sector coverage. Default: 0.6.
 ///     max_center_shift_fraction: Maximum center shift from the seed as a radius fraction. Default: 0.4.
 ///     max_axis_ratio: Maximum allowed ellipse axis ratio. Default: 1.8.
+///     patch_radius: Half-size of the patch that stabilizes the seed center. Default: 12.
 #[pyclass(name = "EllipseRefineConfig", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyEllipseRefineConfig {
@@ -263,7 +298,8 @@ impl PyEllipseRefineConfig {
         normal_search_half_width=6.0,
         min_inlier_coverage=0.6,
         max_center_shift_fraction=0.4,
-        max_axis_ratio=1.8
+        max_axis_ratio=1.8,
+        patch_radius=12
     ))]
     fn new(
         max_iterations: usize,
@@ -275,6 +311,7 @@ impl PyEllipseRefineConfig {
         min_inlier_coverage: f32,
         max_center_shift_fraction: f32,
         max_axis_ratio: f32,
+        patch_radius: usize,
     ) -> PyResult<Self> {
         let mut advanced = radsym::EllipseRefineAdvanced::default();
         advanced.ray_count = ray_count;
@@ -282,6 +319,7 @@ impl PyEllipseRefineConfig {
         advanced.radial_search_outer = radial_search_outer;
         advanced.normal_search_half_width = normal_search_half_width;
         advanced.min_inlier_coverage = min_inlier_coverage;
+        advanced.radial_center.patch_radius = patch_radius;
         let mut inner = radsym::EllipseRefineConfig::default();
         inner.max_iterations = max_iterations;
         inner.convergence_tol = convergence_tol;

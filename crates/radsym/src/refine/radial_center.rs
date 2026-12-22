@@ -110,7 +110,7 @@ impl LineFit {
         self.by += xy * px + yy * py;
     }
 
-    fn solve(&self, seed: PixelCoord, patch_radius: usize) -> RefinementResult<PixelCoord> {
+    fn solve(&self, seed: PixelCoord, max_shift: Scalar) -> RefinementResult<PixelCoord> {
         let det = self.sxx * self.syy - self.sxy * self.sxy;
         let trace = self.sxx + self.syy;
         // `<=` so that an empty fit (trace = 0) is rejected.
@@ -126,9 +126,9 @@ impl LineFit {
         let dcx = (self.syy * self.bx - self.sxy * self.by) / det;
         let dcy = (self.sxx * self.by - self.sxy * self.bx) / det;
 
-        // Flag centers that left the patch.
+        // Flag centers that left the support region.
         let shift = ((dcx * dcx + dcy * dcy).sqrt()) as Scalar;
-        let status = if shift > patch_radius as Scalar {
+        let status = if shift > max_shift {
             RefinementStatus::OutOfBounds
         } else {
             RefinementStatus::Converged
@@ -205,7 +205,46 @@ pub fn radial_center_refine(
         }
     }
 
-    Ok(fit.solve(seed, config.patch_radius))
+    Ok(fit.solve(seed, config.patch_radius as Scalar))
+}
+
+/// Radial center fit over the pixels between `inner` and `outer` from `seed`.
+///
+/// Unlike a square patch the annulus holds the edge of a circle of known radius
+/// whatever its size, and leaves out structure inside and around it. Parts
+/// outside the image are skipped.
+pub(super) fn radial_center_in_annulus(
+    gradient: &GradientField,
+    seed: PixelCoord,
+    (inner, outer): (Scalar, Scalar),
+    gradient_threshold: Scalar,
+) -> RefinementResult<PixelCoord> {
+    let mut fit = LineFit::default();
+    // Saturating float-to-int casts: far-away or NaN seeds give an empty range.
+    let range = |c: Scalar, n: usize| {
+        let lo = (c - outer).ceil().max(0.0) as usize;
+        let hi = ((c + outer).floor() + 1.0).max(0.0) as usize;
+        lo..hi.min(n)
+    };
+    let (inner_sq, outer_sq) = (inner * inner, outer * outer);
+    for y in range(seed.y, gradient.height()) {
+        for x in range(seed.x, gradient.width()) {
+            let (px, py) = (x as Scalar - seed.x, y as Scalar - seed.y);
+            if !(inner_sq..=outer_sq).contains(&(px * px + py * py)) {
+                continue;
+            }
+            if let Some((gx, gy)) = gradient.get(x, y) {
+                fit.add(
+                    gx as f64,
+                    gy as f64,
+                    px as f64,
+                    py as f64,
+                    gradient_threshold as f64,
+                );
+            }
+        }
+    }
+    fit.solve(seed, outer)
 }
 
 /// Refine a seed center using a precomputed Sobel gradient field.
@@ -251,7 +290,7 @@ pub fn radial_center_refine_from_gradient(
         }
     }
 
-    Ok(fit.solve(seed, config.patch_radius))
+    Ok(fit.solve(seed, config.patch_radius as Scalar))
 }
 
 #[cfg(test)]

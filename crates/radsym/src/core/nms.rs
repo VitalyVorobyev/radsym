@@ -13,7 +13,7 @@ use super::scalar::Scalar;
 pub struct NmsConfig {
     /// Suppression radius in pixels (half-window size); must be at least 1.
     ///
-    /// A peak must be strictly greater than every pixel within this distance.
+    /// A peak must be the largest value within this distance.
     /// The window `2 * radius + 1` must fit inside the image, otherwise no
     /// proposals are returned.
     #[cfg_attr(feature = "schemars", schemars(range(min = 1)))]
@@ -187,11 +187,30 @@ fn compute_window_len(radius: usize) -> Option<usize> {
     radius.checked_mul(2)?.checked_add(1)
 }
 
+/// Whether no pixel before `(x, y)` in raster order, within the suppression
+/// window, equals `val`. Flat regions end the scan at its first pixel.
+fn is_first_of_ties(
+    response: &ImageView<'_, Scalar>,
+    x: usize,
+    y: usize,
+    r: usize,
+    val: Scalar,
+) -> bool {
+    (y - r..=y).all(|ty| {
+        let end = if ty == y { x } else { x + r + 1 };
+        let row = response.row(ty).unwrap();
+        row[x - r..end].iter().all(|&v| v != val)
+    })
+}
+
 /// Extract local maxima from a response map via non-maximum suppression.
 ///
 /// Returns peaks sorted by descending score, up to `config.max_detections`.
-/// A pixel is a local maximum if it is strictly greater than all neighbors
-/// within the suppression radius and at least `config.threshold`.
+/// A pixel is a local maximum if no pixel within the suppression radius is
+/// greater and it is at least `config.threshold`. Of several equal maxima within
+/// reach of each other (e.g. the flat top left by a target centered between
+/// pixels) the first in raster order is kept, provided it is strictly above the
+/// threshold; flat background at the threshold yields no peaks.
 pub fn non_maximum_suppression(response: &ImageView<'_, Scalar>, config: &NmsConfig) -> Vec<Peak> {
     let w = response.width();
     let h = response.height();
@@ -248,7 +267,10 @@ pub fn non_maximum_suppression(response: &ImageView<'_, Scalar>, config: &NmsCon
             }
 
             let stats = stats_row[x];
-            if stats.count == 1 && val == stats.value {
+            if val == stats.value
+                && (stats.count == 1
+                    || (val > config.threshold && is_first_of_ties(response, x, y, r, val)))
+            {
                 peaks.push(Peak {
                     position: PixelCoord::new(x as Scalar, y as Scalar),
                     score: val,
@@ -321,7 +343,9 @@ mod tests {
                             continue;
                         }
                         if let Some(&neighbor) = response.get(nx, ny)
-                            && neighbor >= val
+                            && (neighbor > val
+                                || (neighbor == val
+                                    && (val <= config.threshold || (ny, nx) < (y, x))))
                         {
                             is_max = false;
                             break 'outer;
@@ -428,7 +452,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_neighbors_are_not_peaks() {
+    fn equal_maxima_keep_the_first_in_raster_order() {
         let img = make_response_with_peaks(20, 20, &[(10, 10, 5.0), (12, 10, 5.0)]);
         let config = NmsConfig {
             radius: 3,
@@ -437,7 +461,19 @@ mod tests {
         };
 
         let peaks = non_maximum_suppression(&img.view(), &config);
-        assert!(peaks.is_empty());
+        assert_eq!(peaks.len(), 1);
+        assert_eq!((peaks[0].position.x, peaks[0].position.y), (10.0, 10.0));
+    }
+
+    #[test]
+    fn flat_background_at_the_threshold_has_no_peaks() {
+        let img = make_response_with_peaks(20, 20, &[]);
+        let config = NmsConfig {
+            radius: 3,
+            threshold: 0.0,
+            max_detections: 10,
+        };
+        assert!(non_maximum_suppression(&img.view(), &config).is_empty());
     }
 
     #[test]

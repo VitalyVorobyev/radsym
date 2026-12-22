@@ -1,9 +1,6 @@
 //! End-to-end pipeline integration tests.
 
-use radsym::{
-    CircleRefineAdvanced, CircleRefineConfig, DetectCirclesAdvanced, DetectCirclesConfig,
-    ImageView, Polarity, RadialCenterConfig, detect_circles,
-};
+use radsym::{DetectCirclesAdvanced, DetectCirclesConfig, ImageView, Polarity, detect_circles};
 
 /// Create a bright disk (white circle on black background).
 fn make_bright_disk(size: usize, cx: f32, cy: f32, radius: f32) -> Vec<u8> {
@@ -44,15 +41,8 @@ fn detect_bright_circles() {
     let data = make_bright_disk(size, cx, cy, radius);
     let image = ImageView::from_slice(&data, size, size).unwrap();
 
-    let mut radial_center = RadialCenterConfig::default();
-    radial_center.patch_radius = 20;
-    let mut refine_advanced = CircleRefineAdvanced::default();
-    refine_advanced.radial_center = radial_center;
-    let mut refinement = CircleRefineConfig::default();
-    refinement.advanced = refine_advanced;
     let mut advanced = DetectCirclesAdvanced::default();
     advanced.frst.gradient_threshold = 1.0;
-    advanced.refinement = refinement;
     let mut config = DetectCirclesConfig::default();
     config.radii = vec![14, 15, 16, 17, 18];
     config.polarity = Polarity::Bright;
@@ -89,15 +79,8 @@ fn detect_dark_circles() {
     let data = make_dark_disk(size, cx, cy, radius);
     let image = ImageView::from_slice(&data, size, size).unwrap();
 
-    let mut radial_center = RadialCenterConfig::default();
-    radial_center.patch_radius = 20;
-    let mut refine_advanced = CircleRefineAdvanced::default();
-    refine_advanced.radial_center = radial_center;
-    let mut refinement = CircleRefineConfig::default();
-    refinement.advanced = refine_advanced;
     let mut advanced = DetectCirclesAdvanced::default();
     advanced.frst.gradient_threshold = 1.0;
-    advanced.refinement = refinement;
     let mut config = DetectCirclesConfig::default();
     config.radii = vec![14, 15, 16, 17, 18];
     config.polarity = Polarity::Dark;

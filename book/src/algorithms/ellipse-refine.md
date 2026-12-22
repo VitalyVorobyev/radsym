@@ -131,7 +131,18 @@ pub struct EllipseRefineAdvanced {
 | `max_axis_ratio` | Permits more eccentric ellipses |
 | `max_center_shift_fraction` | Allows larger center correction from the seed |
 
+## Accuracy
+
+Edge points are taken at the sampling step (1 px radially, 0.75 px along the
+normal) without subpixel interpolation. On anti-aliased discs of radius 8 to
+26 px with noise up to 12 gray levels, the median error is about 0.1 px for the
+center and 0.2 px for the axes. If the
+target is a circle, `refine_circle` is more accurate.
+
 ## Reference
+
+The solver above is a geometric Gauss-Newton fit, not the direct conic fit of
+this paper, which is listed as background.
 
 Fitzgibbon, A., Pilu, M., Fisher, R. "Direct least squares fitting of
 ellipses." *IEEE Transactions on Pattern Analysis and Machine Intelligence*

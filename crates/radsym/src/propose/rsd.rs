@@ -9,15 +9,9 @@
 //!
 //! RSD drops the orientation accumulator (`O_n`) and the alpha-exponent
 //! combination step. Each pixel votes only with its gradient magnitude into
-//! a single accumulator, which is then smoothed. This yields a ~2× speedup
-//! at the cost of slightly lower discrimination against non-symmetric
-//! features (no orientation consistency check).
-//!
-//! ## Budget-aware mode
-//!
-//! When `max_proposals` is set, extraction stops early once the budget is
-//! reached, making RSD suitable for real-time pipelines where a fixed
-//! proposal count is required regardless of scene complexity.
+//! a single accumulator, which is then smoothed. This is slightly faster
+//! (about 1.15×; the blur dominates both) at the cost of lower discrimination
+//! against non-symmetric features (no orientation consistency check).
 
 use crate::core::error::Result;
 use crate::core::gradient::GradientField;
@@ -126,7 +120,7 @@ pub fn rsd_response_single(
                     let gx = crate::core::unchecked::ld(gx_data, idx);
                     let gy = crate::core::unchecked::ld(gy_data, idx);
                     let mag_sq = gx * gx + gy * gy;
-                    if mag_sq < thresh_sq {
+                    if mag_sq < thresh_sq || mag_sq == 0.0 {
                         continue;
                     }
 
@@ -153,7 +147,7 @@ pub fn rsd_response_single(
                     let gx = crate::core::unchecked::ld(gx_data, idx);
                     let gy = crate::core::unchecked::ld(gy_data, idx);
                     let mag_sq = gx * gx + gy * gy;
-                    if mag_sq < thresh_sq {
+                    if mag_sq < thresh_sq || mag_sq == 0.0 {
                         continue;
                     }
 
@@ -180,7 +174,7 @@ pub fn rsd_response_single(
                     let gx = crate::core::unchecked::ld(gx_data, idx);
                     let gy = crate::core::unchecked::ld(gy_data, idx);
                     let mag_sq = gx * gx + gy * gy;
-                    if mag_sq < thresh_sq {
+                    if mag_sq < thresh_sq || mag_sq == 0.0 {
                         continue;
                     }
 
