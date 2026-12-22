@@ -19,7 +19,7 @@ From the built package:
 npm install ./crates/radsym-wasm/pkg
 ```
 
-Or from npm (when published):
+Or from npm:
 
 ```bash
 npm install @vitavision/radsym
@@ -53,6 +53,17 @@ for (let i = 0; i < result.length; i += 4) {
   console.log(`Circle at (${result[i]}, ${result[i+1]}) r=${result[i+2]} score=${result[i+3]}`);
 }
 ```
+
+### Detect circles seen at an angle
+
+```js
+// The optional last argument limits the axis ratio (default 2.5).
+const ellipses = processor.detect_ellipses(imageData.data, canvas.width, canvas.height);
+// stride 8: [x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]
+```
+
+`center_sigma` and `radius_sigma` are the estimated errors in pixels, or `NaN` if
+unknown.
 
 ### Visualize a response heatmap
 
@@ -142,9 +153,9 @@ import schema from '@vitavision/radsym/schemas/detect_circles_config.json' with 
 ```
 
 (The package defines no `exports` map, so the file is also reachable by path in
-`node_modules/@vitavision/radsym/schemas/`.) The proposal algorithm
-(`"frst"`, `"rsd"`, ...) is not part of the config; it stays an argument of
-`detect_circles_detailed_with`, `response_heatmap` and `extract_proposals`.
+`node_modules/@vitavision/radsym/schemas/`.) The config's `proposer` selects the
+voting algorithm of the detection methods. `response_heatmap` and
+`extract_proposals` take it as an argument instead.
 
 ## Output formats
 
@@ -152,6 +163,7 @@ import schema from '@vitavision/radsym/schemas/detect_circles_config.json' with 
 |--------|------------|--------|--------|
 | `detect_circles` | `Float32Array` | 4 | `x, y, radius, score` |
 | `detect_circles_detailed` | `Float32Array` | 8 | `x, y, radius, score, ringness, coverage, degenerate, status` |
+| `detect_ellipses` | `Float32Array` | 8 | `x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma` |
 | `frst_response` | `Float32Array` | 1 | response value |
 | `frst_response_fused` | `Float32Array` | 1 | response value |
 | `rsd_response` | `Float32Array` | 1 | response value |
@@ -200,7 +212,7 @@ sudo safaridriver --enable
 wasm-pack test --safari --headless --release crates/radsym-wasm
 ```
 
-The test suite includes 25 tests: basic functionality, error handling, and
+The test suite covers basic functionality, error handling, and
 WASM-vs-native output comparison on a synthetic ring grid image. The comparison
 tests verify bitwise equality between the WASM `RadSymProcessor` API and direct
 native `radsym` function calls.

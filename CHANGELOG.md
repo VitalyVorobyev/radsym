@@ -10,11 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Type stubs for the Python package.
+- `detect_ellipses` in JavaScript, including uncertainties.
 
 ### Changed
 
 - With the `rayon` feature, `detect_circles` and `detect_ellipses` refine and score
   proposals in parallel. The output is identical.
+
+### Fixed
+
+- The browser bindings lowered 13 of the 256 gray levels by one.
 
 ## [0.6.0] - 2026-12-22
 

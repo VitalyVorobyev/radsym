@@ -587,3 +587,37 @@ fn test_invalid_algorithm_name() {
             .is_err()
     );
 }
+
+#[wasm_bindgen_test]
+fn test_detect_ellipses() {
+    let (size, a, b, angle) = (120, 24.0f32, 14.0f32, 0.6f32);
+    let (sin, cos) = angle.sin_cos();
+    let mut gray = vec![50u8; size * size];
+    for (i, pixel) in gray.iter_mut().enumerate() {
+        let (dx, dy) = ((i % size) as f32 - 61.3, (i / size) as f32 - 57.8);
+        let (u, v) = ((dx * cos + dy * sin) / a, (dy * cos - dx * sin) / b);
+        if u * u + v * v <= 1.0 {
+            *pixel = 180;
+        }
+    }
+    let rgba = gray_to_rgba(&gray);
+    let mut processor = RadSymProcessor::new();
+    processor.set_radii(&(12..25).collect::<Vec<u32>>());
+    processor.set_polarity("bright").unwrap();
+    let found = processor
+        .detect_ellipses(&rgba, size, size, None)
+        .unwrap()
+        .to_vec();
+    assert_eq!(found.len(), 8, "one ellipse: {found:?}");
+    let expected = [61.3, 57.8, a, b, angle];
+    let tolerance = [0.1, 0.1, 0.2, 0.2, 0.02];
+    for i in 0..5 {
+        assert!((found[i] - expected[i]).abs() < tolerance[i], "{found:?}");
+    }
+    assert!(found[5] > 0.9 && found[6] < 0.1 && found[7] < 0.1);
+    // The axis ratio is 1.7.
+    let limited = processor
+        .detect_ellipses(&rgba, size, size, Some(1.4))
+        .unwrap();
+    assert_eq!(limited.length(), 0);
+}

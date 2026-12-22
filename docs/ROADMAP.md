@@ -11,7 +11,8 @@ test suite.
 
 ## 2. Reach
 
-1. Browser: `detect_ellipses` and uncertainties.
+1. Browser: uncertainties of circles, with the next breaking release (they change the
+   layout of `detect_circles_detailed`).
 2. Python: the diagnostics channel.
 3. Search over an unknown radius range through the pyramid.
 4. Property tests for determinism and translation invariance.
