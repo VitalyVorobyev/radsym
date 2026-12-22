@@ -10,4 +10,5 @@
 pub mod annulus;
 pub(crate) mod coverage;
 pub(crate) mod evidence;
+pub(crate) mod radial_profile;
 pub mod score;

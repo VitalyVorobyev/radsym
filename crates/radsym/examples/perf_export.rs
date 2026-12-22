@@ -34,10 +34,10 @@ use radsym::{
     Circle, CircleDetection, DetectCirclesConfig, Ellipse, EllipseRefineConfig, FrstConfig,
     Homography, HomographyEllipseRefineConfig, OwnedImage, PixelCoord, Polarity,
     RadialCenterConfig, RsdConfig, compute_gradient, detect_circles, extract_proposals,
-    frst_response, frst_response_fused, frst_response_scaled, load_grayscale,
-    radial_center_refine_from_gradient, rectified_circle_to_image_ellipse, refine_circle,
-    refine_ellipse, refine_ellipse_homography, rsd_response, rsd_response_fused, save_diagnostic,
-    score_circle_support_detailed, sobel_gradient,
+    frst_response, frst_response_fused, load_grayscale, radial_center_refine_from_gradient,
+    rectified_circle_to_image_ellipse, refine_circle, refine_ellipse, refine_ellipse_homography,
+    rsd_response, rsd_response_fused, save_diagnostic, score_circle_support_detailed,
+    sobel_gradient,
 };
 
 // The publishable surface-hole case reuses the exact pyramid + ellipse pipeline
@@ -199,31 +199,28 @@ fn time_stages(image: &OwnedImage<u8>, cfg: &DetectCirclesConfig) -> StageTimes 
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
 
     for i in 0..(reps + warmup) {
-        // Stage 1: gradient (once, reused below) — mirrors pipeline.rs:267.
+        // Stage 1: gradient (once, reused below).
         let t = Instant::now();
         let gradient = compute_gradient(black_box(&view), cfg.gradient_operator).unwrap();
         let g_ms = t.elapsed().as_secs_f64() * 1e3;
 
         // Stage 2: FRST voting. radii/polarity come from the top-level config
-        // (their single source of truth). Times `frst_response_scaled`, not
-        // plain `frst_response` — `run_detection` (pipeline.rs) calls the
-        // scaled variant to get the per-pixel winning-radius map, which costs
-        // extra `best`/`scale` buffer writes on top of the summed response.
+        // (their single source of truth).
         let frst_config = cfg
             .advanced
             .frst
             .to_frst_config(cfg.radii.clone(), cfg.polarity);
         let t = Instant::now();
-        let scaled = frst_response_scaled(black_box(&gradient), black_box(&frst_config)).unwrap();
+        let response = frst_response(black_box(&gradient), black_box(&frst_config)).unwrap();
         let v_ms = t.elapsed().as_secs_f64() * 1e3;
-        let response = scaled.response;
 
-        // Stage 3: NMS proposal extraction — mirrors pipeline.rs:274.
+        // Stage 3: NMS proposal extraction.
         let t = Instant::now();
         let proposals = extract_proposals(black_box(&response), &cfg.advanced.nms, cfg.polarity);
         let e_ms = t.elapsed().as_secs_f64() * 1e3;
 
-        // Stage 4: score EVERY proposal — mirrors pipeline.rs:279-281.
+        // Stage 4: score EVERY proposal. `run_detection` also measures each
+        // proposal's radius here; with one proposal per disk that is microseconds.
         let t = Instant::now();
         let mut scored = Vec::with_capacity(proposals.len());
         for proposal in &proposals {
@@ -238,7 +235,7 @@ fn time_stages(image: &OwnedImage<u8>, cfg: &DetectCirclesConfig) -> StageTimes 
         let s_ms = t.elapsed().as_secs_f64() * 1e3;
 
         // Stage 5: refine only accepted proposals (non-degenerate AND
-        // >= min_score) — mirrors pipeline.rs:283-300.
+        // >= min_score).
         let t = Instant::now();
         for (circle, breakdown) in &scored {
             if breakdown.is_degenerate || breakdown.total < cfg.min_score {
@@ -342,25 +339,11 @@ struct Refinement {
 }
 
 #[derive(Serialize)]
-struct Frame {
-    file: String,
-    note: Option<String>,
-    ms: f64,
-}
-
-#[derive(Serialize)]
-struct EndToEnd {
-    desc: String,
-    frames: Vec<Frame>,
-}
-
-#[derive(Serialize)]
 struct Root {
     meta: Meta,
     images: Vec<ImageRow>,
     throughput: Throughput,
     refinement: Refinement,
-    end_to_end: EndToEnd,
 }
 
 // ---------------------------------------------------------------------------
@@ -417,15 +400,12 @@ fn meta() -> Meta {
 // ---------------------------------------------------------------------------
 
 fn synthetic_config() -> DetectCirclesConfig {
-    // Single centered radius-12 disk. Three fixes make the overlay land exactly
+    // Single centered radius-12 disk. Two settings make the overlay land exactly
     // on the disk (verified against ground truth: center (128,128), radius 12):
     //   * radii bracket the true radius tightly (the wide [8..16] band let
     //     smoothing bias the winning FRST radius down to ~8);
     //   * low `smoothing_factor` so per-radius blur (σ = factor·r) does not
-    //     penalise the larger, correct radius and shrink the detection;
-    //   * `patch_radius = 20 > disk radius` so radial-center refinement locks
-    //     onto the true center (the default patch=12 drifts to ~(126,126) and
-    //     reports OutOfBounds).
+    //     penalise the larger, correct radius and shrink the detection.
     // `max_detections = 1` keeps only the single real disk.
     let mut cfg = DetectCirclesConfig::for_radii([10, 11, 12, 13, 14])
         .polarity(Polarity::Bright)
@@ -435,7 +415,6 @@ fn synthetic_config() -> DetectCirclesConfig {
     cfg.advanced.frst.smoothing_factor = 0.15;
     cfg.advanced.nms.threshold = 0.01;
     cfg.advanced.nms.max_detections = 1;
-    cfg.advanced.refinement.advanced.radial_center.patch_radius = 20;
     cfg
 }
 
@@ -924,7 +903,7 @@ fn refinement_rows() -> Refinement {
                     )
                     .unwrap()
                 })),
-            note: "iterative: radial-center + annulus radius re-estimate".to_string(),
+            note: "iterative: radial center + radius from the gradient profile".to_string(),
         },
         RefineCall {
             name: "ellipse".to_string(),
@@ -992,16 +971,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cases = vec![
         Case {
-            label: "Synthetic disk 256".to_string(),
-            kind: "synthetic disk".to_string(),
-            file: "synthetic:disk-256".to_string(),
-            slug: "disk-256",
-            preview: true,
-            image: make_fixed_disk(256, 12.0),
-            timing: Timing::Detect(Box::new(synthetic_config())),
-            note: Some("Radii bracket the radius-12 disk, Sobel + FRST. Voting dominates; the gradient is computed once and reused by scoring and refinement.".to_string()),
-        },
-        Case {
             label: "Synthetic disk 512".to_string(),
             kind: "synthetic disk".to_string(),
             file: "synthetic:disk-512".to_string(),
@@ -1009,17 +978,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             preview: true,
             image: make_fixed_disk(512, 12.0),
             timing: Timing::Detect(Box::new(synthetic_config())),
-            note: Some("Same radii as the 256 case: cost grows with the response-map area, not the radii.".to_string()),
-        },
-        Case {
-            label: "Synthetic disk 1024".to_string(),
-            kind: "synthetic disk".to_string(),
-            file: "synthetic:disk-1024".to_string(),
-            slug: "disk-1024",
-            preview: true,
-            image: make_fixed_disk(1024, 12.0),
-            timing: Timing::Detect(Box::new(synthetic_config())),
-            note: big_note(budget(1024 * 1024).0),
+            note: Some("One radius-12 disk through detect_circles. Voting dominates because there is one proposal to score and refine.".to_string()),
         },
         Case {
             label: "Ring grid".to_string(),
@@ -1033,7 +992,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 inner_ratio: RINGGRID_INNER_RATIO,
                 max_rings: 130,
             },
-            note: Some("Each ring's outer (rose) and inner (blue) ellipse via RSD centre voting + local ellipse refinement. Recovers all 63 labelled outer centres to sub-pixel accuracy (mean centre error ~0.5px, axis error ~0.4px).".to_string()),
+            note: Some("Each ring's outer (rose) and inner (blue) ellipse via RSD centre voting + local ellipse refinement. Finds all 63 labelled markers, with a mean error of about 0.5 px in the centre and 0.4 px in the axes. Two ellipse fits per ring make refinement the largest stage.".to_string()),
         },
         Case {
             label: "Surface hole (synthetic)".to_string(),
@@ -1064,26 +1023,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let throughput = throughput_rows();
     let refinement = refinement_rows();
 
-    let end_to_end = EndToEnd {
-        desc: "Whole detect_circles() per image (p50). The sum of an image's stage bars \
-               equals this within a few percent (the residual is diagnostics bookkeeping)."
-            .to_string(),
-        frames: images
-            .iter()
-            .map(|row| Frame {
-                file: row.file.clone(),
-                note: Some(format!("{}, radii {:?}", row.polarity, row.radii)),
-                ms: row.end_to_end_ms,
-            })
-            .collect(),
-    };
-
     let root_doc = Root {
         meta: meta(),
         images,
         throughput,
         refinement,
-        end_to_end,
     };
 
     let json = serde_json::to_string_pretty(&root_doc)?;

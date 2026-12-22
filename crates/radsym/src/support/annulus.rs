@@ -8,7 +8,7 @@ use crate::core::geometry::Ellipse;
 use crate::core::gradient::GradientField;
 use crate::core::scalar::Scalar;
 
-use super::evidence::{GradientSample, SupportEvidence};
+use super::evidence::SupportEvidence;
 
 /// Configuration for annulus sampling.
 #[derive(Debug, Clone)]
@@ -57,7 +57,7 @@ impl Default for AnnulusSamplingConfig {
 ///
 /// Samples at evenly spaced angles around the annulus, at multiple radial
 /// offsets between `inner_radius` and `outer_radius`. For each sample,
-/// records the gradient vector and its alignment with the radial direction.
+/// accumulates the alignment of the gradient with the radial direction.
 pub(crate) fn sample_annulus(
     gradient: &GradientField,
     center: PixelCoord,
@@ -67,7 +67,7 @@ pub(crate) fn sample_annulus(
 ) -> SupportEvidence {
     let gx_view = gradient.gx();
     let gy_view = gradient.gy();
-    let mut samples = Vec::with_capacity(config.num_angular_samples * config.num_radial_samples);
+    let mut sample_count = 0usize;
     let mut alignment_sum = 0.0f32;
 
     let n_ang = config.num_angular_samples;
@@ -102,15 +102,10 @@ pub(crate) fn sample_annulus(
 
             let alignment = ((gx * cos_t + gy * sin_t) / mag).abs();
             alignment_sum += alignment;
-
-            samples.push(GradientSample {
-                position: PixelCoord::new(sx, sy),
-                radial_alignment: alignment,
-            });
+            sample_count += 1;
         }
     }
 
-    let sample_count = samples.len();
     let mean_alignment = if sample_count > 0 {
         alignment_sum / sample_count as Scalar
     } else {
@@ -118,7 +113,6 @@ pub(crate) fn sample_annulus(
     };
 
     SupportEvidence {
-        gradient_samples: samples,
         sample_count,
         mean_gradient_alignment: mean_alignment,
     }
@@ -137,7 +131,7 @@ pub(crate) fn sample_elliptical_annulus(
 ) -> SupportEvidence {
     let gx_view = gradient.gx();
     let gy_view = gradient.gy();
-    let mut samples = Vec::new();
+    let mut sample_count = 0usize;
     let mut alignment_sum = 0.0f32;
 
     let cos_a = ellipse.angle.cos();
@@ -194,15 +188,10 @@ pub(crate) fn sample_elliptical_annulus(
 
             let alignment = ((gx * nx + gy * ny) / mag).abs();
             alignment_sum += alignment;
-
-            samples.push(GradientSample {
-                position: PixelCoord::new(sx, sy),
-                radial_alignment: alignment,
-            });
+            sample_count += 1;
         }
     }
 
-    let sample_count = samples.len();
     let mean_alignment = if sample_count > 0 {
         alignment_sum / sample_count as Scalar
     } else {
@@ -210,7 +199,6 @@ pub(crate) fn sample_elliptical_annulus(
     };
 
     SupportEvidence {
-        gradient_samples: samples,
         sample_count,
         mean_gradient_alignment: mean_alignment,
     }

@@ -111,9 +111,23 @@ impl GradientField {
     }
 }
 
-/// Compute the gradient field of a grayscale `u8` image using a 3x3 Sobel operator.
+/// `(dx, dy)`, or zero if the squared magnitude is not finite.
 ///
-/// The output has the same dimensions as the input. Border pixels are set to zero.
+/// One invalid pixel of a float image would otherwise spread through the
+/// running sums of the response blur over whole rows and columns.
+#[inline(always)]
+fn finite_or_zero(dx: Scalar, dy: Scalar) -> (Scalar, Scalar) {
+    if (dx * dx + dy * dy).is_finite() {
+        (dx, dy)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+/// Compute the gradient field of a grayscale image using a 3x3 Sobel operator.
+///
+/// The output has the same dimensions as the input. Border pixels are set to zero,
+/// and so are pixels next to a NaN or infinite input value.
 ///
 /// # Example
 ///
@@ -166,8 +180,7 @@ pub fn sobel_gradient<P: SourcePixel>(image: &ImageView<'_, P>) -> Result<Gradie
             let dy = (-p00 - 2.0 * p10 - p20 + p02 + 2.0 * p12 + p22) / 8.0;
 
             let idx = y * w + x;
-            gx_data[idx] = dx;
-            gy_data[idx] = dy;
+            (gx_data[idx], gy_data[idx]) = finite_or_zero(dx, dy);
         }
     }
 
@@ -209,7 +222,7 @@ pub fn gradient_magnitude(field: &GradientField) -> Result<OwnedImage<Scalar>> {
 /// 8-neighbours straddling that direction; pixels that are not a local maximum
 /// along the gradient are set to `(0, 0)`. Multi-pixel-wide gradient bands
 /// collapse to a single ridge pixel, which sharpens center-voting responses and
-/// — with a positive gradient threshold — reduces the number of voting pixels.
+/// reduces the number of voting pixels.
 ///
 /// Output dimensions match the input; the 1-pixel border stays zero, matching
 /// [`sobel_gradient`] / [`scharr_gradient`]. Images smaller than 3×3 in either
@@ -219,13 +232,8 @@ pub fn gradient_magnitude(field: &GradientField) -> Result<OwnedImage<Scalar>> {
 /// suppresses peaks of a scalar *response* map in a square window; this thins a
 /// *gradient* field along the gradient normal.
 ///
-/// # Threshold note
-///
-/// Suppressed pixels are set to exactly zero, and the RSD/FRST voting gate skips
-/// a pixel only when `mag² < gradient_threshold²`. At a gradient threshold of
-/// `0.0`, a zeroed pixel is therefore *not* skipped (`0.0 < 0.0` is false):
-/// thinning still sharpens the response but does not reduce voting iterations.
-/// Use a small positive gradient threshold to reclaim the voting-cost reduction.
+/// Suppressed pixels are exactly zero, which the RSD/FRST voting passes skip at
+/// any gradient threshold.
 ///
 /// # References
 ///
@@ -338,11 +346,12 @@ pub enum GradientOperator {
     Scharr,
 }
 
-/// Compute the gradient field of a grayscale `u8` image using a 3x3 Scharr operator.
+/// Compute the gradient field of a grayscale image using a 3x3 Scharr operator.
 ///
 /// The Scharr operator provides better rotational isotropy than Sobel,
 /// which can improve detection quality for circular structures.
-/// Border pixels are set to zero.
+/// Border pixels are set to zero,
+/// and so are pixels next to a NaN or infinite input value.
 ///
 /// # Example
 ///
@@ -396,8 +405,7 @@ pub fn scharr_gradient<P: SourcePixel>(image: &ImageView<'_, P>) -> Result<Gradi
                 (-3.0 * p00 - 10.0 * p10 - 3.0 * p20 + 3.0 * p02 + 10.0 * p12 + 3.0 * p22) / 32.0;
 
             let idx = y * w + x;
-            gx_data[idx] = dx;
-            gy_data[idx] = dy;
+            (gx_data[idx], gy_data[idx]) = finite_or_zero(dx, dy);
         }
     }
 

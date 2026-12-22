@@ -95,7 +95,7 @@ pub fn affine_frst_response_single(
             let gy = gy_data[idx];
             let mag_sq = gx * gx + gy * gy;
 
-            if mag_sq < thresh_sq {
+            if mag_sq < thresh_sq || mag_sq == 0.0 {
                 continue;
             }
 

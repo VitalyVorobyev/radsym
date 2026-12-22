@@ -30,7 +30,7 @@
 //! let config = DetectCirclesConfig::for_radii([9, 10, 11])
 //!     .polarity(Polarity::Bright)
 //!     .radius_hint(10.0)
-//!     .min_score(0.2);
+//!     .min_score(0.7);
 //! let detections = detect_circles(&image, &config).unwrap();
 //!
 //! // 3. Inspect the results (sorted by descending support score).

@@ -18,57 +18,54 @@ use super::scalar::Scalar;
 /// weight. Weights are clamped to a minimum of `1e-3` to avoid
 /// degeneracies.
 ///
+/// The system is accumulated in `f64` relative to the centroid. The normal
+/// matrix mixes `x²` with `1`, so in raw `f32` pixel coordinates a 10 px circle
+/// 1000 px from the origin is already off by several pixels.
+///
 /// Returns `None` if fewer than 3 points are provided, if the normal
 /// equations are singular, or if the solution yields a degenerate circle.
-pub fn fit_circle_weighted(points: &[PixelCoord], weights: &[Scalar]) -> Option<Circle> {
-    if points.len() < 3 || points.len() != weights.len() {
+pub fn fit_circle_weighted<I>(points: I) -> Option<Circle>
+where
+    I: Iterator<Item = (PixelCoord, Scalar)> + Clone,
+{
+    let mut count = 0usize;
+    let (mut mx, mut my) = (0.0f64, 0.0f64);
+    for (point, _) in points.clone() {
+        mx += point.x as f64;
+        my += point.y as f64;
+        count += 1;
+    }
+    if count < 3 {
         return None;
     }
+    mx /= count as f64;
+    my /= count as f64;
 
-    let mut h = SMatrix::<Scalar, 3, 3>::zeros();
-    let mut g = SVector::<Scalar, 3>::zeros();
-
-    for (point, &weight) in points.iter().zip(weights) {
-        let row = SVector::<Scalar, 3>::new(point.x, point.y, 1.0);
-        let rhs = -(point.x * point.x + point.y * point.y);
-        let w = weight.max(1e-3);
+    let mut h = SMatrix::<f64, 3, 3>::zeros();
+    let mut g = SVector::<f64, 3>::zeros();
+    for (point, weight) in points {
+        let (x, y) = (point.x as f64 - mx, point.y as f64 - my);
+        let row = SVector::<f64, 3>::new(x, y, 1.0);
+        let w = weight.max(1e-3) as f64;
         h += row * row.transpose() * w;
-        g += row * (rhs * w);
+        g -= row * ((x * x + y * y) * w);
     }
 
-    circle_from_normal_equations(h, g)
+    let solution = h.lu().solve(&g)?;
+    let (cx, cy) = (-0.5 * solution[0], -0.5 * solution[1]);
+    let radius2 = cx * cx + cy * cy - solution[2];
+    if !cx.is_finite() || !cy.is_finite() || !radius2.is_finite() || radius2 <= 1e-6 {
+        return None;
+    }
+    let center = PixelCoord::new((cx + mx) as Scalar, (cy + my) as Scalar);
+    Some(Circle::new(center, radius2.sqrt() as Scalar))
 }
 
 /// Fit a circle to 2D points using the Kasa method (uniform weights).
 ///
-/// Returns `None` if fewer than 3 points are provided, if the normal
-/// equations are singular, or if the solution yields a degenerate circle.
+/// See [`fit_circle_weighted`].
 pub fn fit_circle(points: &[PixelCoord]) -> Option<Circle> {
-    if points.len() < 3 {
-        return None;
-    }
-
-    let mut h = SMatrix::<Scalar, 3, 3>::zeros();
-    let mut g = SVector::<Scalar, 3>::zeros();
-
-    for point in points {
-        let row = SVector::<Scalar, 3>::new(point.x, point.y, 1.0);
-        let rhs = -(point.x * point.x + point.y * point.y);
-        h += row * row.transpose();
-        g += row * rhs;
-    }
-
-    circle_from_normal_equations(h, g)
-}
-
-fn circle_from_normal_equations(h: SMatrix<Scalar, 3, 3>, g: SVector<Scalar, 3>) -> Option<Circle> {
-    let solution = h.lu().solve(&g)?;
-    let center = PixelCoord::new(-0.5 * solution[0], -0.5 * solution[1]);
-    let radius2 = center.x * center.x + center.y * center.y - solution[2];
-    if !center.x.is_finite() || !center.y.is_finite() || !radius2.is_finite() || radius2 <= 1e-6 {
-        return None;
-    }
-    Some(Circle::new(center, radius2.sqrt()))
+    fit_circle_weighted(points.iter().map(|&p| (p, 1.0)))
 }
 
 #[cfg(test)]
@@ -97,9 +94,8 @@ mod tests {
     #[test]
     fn fit_circle_weighted_uniform_matches_unweighted() {
         let points = circle_points(30.0, 40.0, 15.0, 24);
-        let weights = vec![1.0; points.len()];
         let c1 = fit_circle(&points).unwrap();
-        let c2 = fit_circle_weighted(&points, &weights).unwrap();
+        let c2 = fit_circle_weighted(points.iter().map(|&p| (p, 2.0))).unwrap();
         assert!((c1.center.x - c2.center.x).abs() < 1e-4);
         assert!((c1.center.y - c2.center.y).abs() < 1e-4);
         assert!((c1.radius - c2.radius).abs() < 1e-4);
@@ -112,9 +108,11 @@ mod tests {
     }
 
     #[test]
-    fn fit_circle_weighted_length_mismatch() {
-        let points = circle_points(0.0, 0.0, 10.0, 10);
-        let weights = vec![1.0; 5];
-        assert!(fit_circle_weighted(&points, &weights).is_none());
+    fn fit_circle_is_accurate_far_from_the_origin() {
+        let points = circle_points(4000.0, 3000.0, 10.0, 48);
+        let c = fit_circle(&points).unwrap();
+        assert!((c.center.x - 4000.0).abs() < 1e-3);
+        assert!((c.center.y - 3000.0).abs() < 1e-3);
+        assert!((c.radius - 10.0).abs() < 1e-3);
     }
 }
