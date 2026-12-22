@@ -12,30 +12,6 @@
   },
   "images": [
     {
-      "label": "Synthetic disk 256",
-      "kind": "synthetic disk",
-      "file": "synthetic:disk-256",
-      "img": "img/disk-256.png",
-      "width": 256,
-      "height": 256,
-      "polarity": "Bright",
-      "radii": [
-        10,
-        11,
-        12,
-        13,
-        14
-      ],
-      "detections": 1,
-      "gradient_ms": 0.041,
-      "voting_ms": 3.351,
-      "extract_ms": 0.476,
-      "score_ms": 0.003,
-      "refine_ms": 0.004,
-      "end_to_end_ms": 3.888,
-      "note": "Radii bracket the radius-12 disk, Sobel + FRST. Voting dominates; the gradient is computed once and reused by scoring and refinement."
-    },
-    {
       "label": "Synthetic disk 512",
       "kind": "synthetic disk",
       "file": "synthetic:disk-512",
@@ -57,31 +33,7 @@
       "score_ms": 0.003,
       "refine_ms": 0.004,
       "end_to_end_ms": 14.557,
-      "note": "Same radii as the 256 case: cost grows with the response-map area, not the radii."
-    },
-    {
-      "label": "Synthetic disk 1024",
-      "kind": "synthetic disk",
-      "file": "synthetic:disk-1024",
-      "img": "img/disk-1024.png",
-      "width": 1024,
-      "height": 1024,
-      "polarity": "Bright",
-      "radii": [
-        10,
-        11,
-        12,
-        13,
-        14
-      ],
-      "detections": 1,
-      "gradient_ms": 0.563,
-      "voting_ms": 48.411,
-      "extract_ms": 12.338,
-      "score_ms": 0.006,
-      "refine_ms": 0.005,
-      "end_to_end_ms": 63.594,
-      "note": "Large image: 20 timed reps (see methodology)."
+      "note": "One radius-12 disk through detect_circles. Voting dominates because there is one proposal to score and refine."
     },
     {
       "label": "Ring grid",
@@ -105,7 +57,7 @@
       "score_ms": 14.182,
       "refine_ms": 27.926,
       "end_to_end_ms": 55.984,
-      "note": "Each ring's outer (rose) and inner (blue) ellipse via RSD centre voting + local ellipse refinement. Recovers all 63 labelled outer centres to sub-pixel accuracy (mean centre error ~0.5px, axis error ~0.4px)."
+      "note": "Each ring's outer (rose) and inner (blue) ellipse via RSD centre voting + local ellipse refinement. Finds all 63 labelled markers, with a mean error of about 0.5 px in the centre and 0.4 px in the axes. Two ellipse fits per ring make refinement the largest stage."
     },
     {
       "label": "Surface hole (synthetic)",
@@ -131,7 +83,7 @@
       "score_ms": 0.058,
       "refine_ms": 1.686,
       "end_to_end_ms": 3.597,
-      "note": "Generated stand-in for the private surf dataset (its pixels are not published). All three elliptical features (the large tilted hole plus two smaller distractors) detected via the pyramid (level 3) + multi-scale ellipse pipeline; correctness is CI-asserted by tests/perf_export_surf.rs. The one-time downsample is folded into the gradient bar, so detection runs on the small working image. Large image: 8 timed reps (see methodology)."
+      "note": "Generated image with a large tilted hole and two smaller ones, detected on a pyramid level and refined as ellipses. tests/perf_export_surf.rs checks the result. The downsampling is part of the gradient bar."
     }
   ],
   "throughput": {
@@ -234,7 +186,7 @@
       {
         "name": "circle",
         "us": 6.88,
-        "note": "iterative: radial-center + annulus radius re-estimate"
+        "note": "iterative: radial center + radius from the gradient profile"
       },
       {
         "name": "ellipse",
@@ -245,36 +197,6 @@
         "name": "homography",
         "us": 63.71,
         "note": "homography-aware ellipse refine in rectified space"
-      }
-    ]
-  },
-  "end_to_end": {
-    "desc": "Whole detect_circles() per image (p50). The sum of an image's stage bars equals this within a few percent (the residual is diagnostics bookkeeping).",
-    "frames": [
-      {
-        "file": "synthetic:disk-256",
-        "note": "Bright, radii [10, 11, 12, 13, 14]",
-        "ms": 3.888
-      },
-      {
-        "file": "synthetic:disk-512",
-        "note": "Bright, radii [10, 11, 12, 13, 14]",
-        "ms": 14.557
-      },
-      {
-        "file": "synthetic:disk-1024",
-        "note": "Bright, radii [10, 11, 12, 13, 14]",
-        "ms": 63.594
-      },
-      {
-        "file": "testdata/ringgrid.png",
-        "note": "Dark, radii [18, 20, 22, 24, 26]",
-        "ms": 55.984
-      },
-      {
-        "file": "synthetic:surf-hole",
-        "note": "Bright, radii [6, 9, 12, 16, 20, 26, 32]",
-        "ms": 3.597
       }
     ]
   }

@@ -964,8 +964,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     eprintln!("perf_export: timing stages (this takes a few minutes)...");
 
-    let big_note = |reps: usize| Some(format!("Large image: {reps} timed reps (see methodology)."));
-
     let surf_case = &surf_hole_synthetic::CASES[0];
     let surf_image = surf_hole_synthetic::render_case(surf_case);
 
@@ -1004,17 +1002,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             timing: Timing::Surf {
                 level: surf_hole_synthetic::DEFAULT_PYRAMID_LEVEL,
             },
-            note: Some(format!(
-                "Generated stand-in for the private surf dataset (its pixels are \
-                 not published). All three elliptical features (the large tilted \
-                 hole plus two smaller distractors) detected via the pyramid \
-                 (level {}) + multi-scale ellipse pipeline; correctness is \
-                 CI-asserted by tests/perf_export_surf.rs. The one-time downsample \
-                 is folded into the gradient bar, so detection runs on the small \
-                 working image. {}",
-                surf_hole_synthetic::DEFAULT_PYRAMID_LEVEL,
-                big_note(budget(2048 * 1536).0).unwrap_or_default(),
-            )),
+            note: Some("Generated image with a large tilted hole and two smaller ones, detected on a pyramid level and refined as ellipses. tests/perf_export_surf.rs checks the result. The downsampling is part of the gradient bar.".to_string()),
         },
     ];
 

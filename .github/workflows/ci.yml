@@ -33,7 +33,7 @@ jobs:
         run: cargo run -p xtask -- emit-schemas --check
 
   test:
-    name: Test
+    name: Test (${{ matrix.name }})
     runs-on: ubuntu-latest
     strategy:
       matrix:
