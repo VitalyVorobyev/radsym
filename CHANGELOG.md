@@ -7,11 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+`detect_circles` finds separate targets of unknown size: radii 15% apart cover a wide
+range.
+
+### Migration
+
+- **FRST responses have a new scale**, about `2π (smoothing_factor · radius)²` times the
+  old one. Adjust `nms.threshold` if you set it. RSD and the fused variants are
+  unchanged.
+- JavaScript: rows of `detect_circles_detailed` have 10 values instead of 8. The
+  first 8 are the same, followed by `center_sigma` and `radius_sigma`.
+
 ### Added
 
 - Python: type stubs, `detect_circles_with_diagnostics` and
   `detect_ellipses_with_diagnostics`.
-- `detect_ellipses` in JavaScript, including uncertainties.
+- JavaScript: `detect_ellipses`, and uncertainties for circles and ellipses.
 
 ### Changed
 
@@ -20,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- FRST, also with a homography, missed most single targets when given many radii: the
+  stray votes of small radii drowned large targets.
+- `refine_circle` reported a circle without an edge as `MaxIterations`. It is now
+  `Degenerate`, and `detect_circles` no longer returns such circles.
+- A refined shape could get the score of a strong edge farther away.
 - The browser bindings lowered 13 of the 256 gray levels by one.
 
 ## [0.6.0] - 2026-12-22

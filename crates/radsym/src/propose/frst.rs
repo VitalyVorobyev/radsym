@@ -210,6 +210,22 @@ impl FrstScratch {
     }
 }
 
+/// Contributions are not smoothed below this sigma (pixels).
+pub(super) const MIN_SMOOTHING_SIGMA: Scalar = 0.5;
+
+/// Factor that turns the unit-sum smoothing kernel into one of height 1.
+///
+/// The paper leaves the height of the Gaussian `A_n` open. With unit sum, the peak
+/// of a target shrinks with the square of its radius, and the stray votes of small
+/// radii drown large targets when many radii are summed.
+pub(super) fn smoothing_gain(sigma: Scalar) -> Scalar {
+    if sigma > MIN_SMOOTHING_SIGMA {
+        std::f32::consts::TAU * sigma * sigma
+    } else {
+        1.0
+    }
+}
+
 /// Compute the single-radius FRST response `S_n` into `scratch.s`, reusing the
 /// scratch accumulators and blur temporary.
 ///
@@ -302,7 +318,8 @@ fn frst_single_into(
         m_acc = Scalar::max(m_acc, m_data[i]);
     }
     let o_max = o_acc.max(1.0); // avoid division by zero
-    let m_max = m_acc.max(1.0);
+    let sigma = config.smoothing_factor * n_f;
+    let m_max = m_acc.max(1.0) / smoothing_gain(sigma);
 
     // Combine: F_n = |O_n_tilde|^alpha * M_n_tilde. Overwrites every pixel of
     // `s`, so `s` needs no pre-clearing.
@@ -333,8 +350,7 @@ fn frst_single_into(
     }
 
     // Gaussian smoothing, reusing the blur scratch.
-    let sigma = config.smoothing_factor * radius as Scalar;
-    if sigma > 0.5 {
+    if sigma > MIN_SMOOTHING_SIGMA {
         crate::core::blur::gaussian_blur_inplace_buf(s, sigma, blur);
     }
 }
@@ -966,7 +982,9 @@ mod tests {
             .map(|v| v.abs())
             .fold(0.0f32, Scalar::max)
             .max(1.0);
-        let m_max = m_data.iter().copied().fold(0.0f32, Scalar::max).max(1.0);
+        let sigma = config.smoothing_factor * radius as Scalar;
+        let m_max =
+            m_data.iter().copied().fold(0.0f32, Scalar::max).max(1.0) / smoothing_gain(sigma);
         let alpha = config.alpha;
         let mut f_n = OwnedImage::<Scalar>::zeros(w, h).unwrap();
         let f_data = f_n.data_mut();
@@ -990,8 +1008,7 @@ mod tests {
                 }
             }
         }
-        let sigma = config.smoothing_factor * radius as Scalar;
-        if sigma > 0.5 {
+        if sigma > MIN_SMOOTHING_SIGMA {
             crate::core::blur::gaussian_blur_inplace(&mut f_n, sigma);
         }
         f_n

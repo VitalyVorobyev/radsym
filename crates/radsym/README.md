@@ -12,7 +12,7 @@ single end-to-end pipeline.
 
 ```toml
 [dependencies]
-radsym = "0.6"
+radsym = "0.7"
 ```
 
 ## Quick start

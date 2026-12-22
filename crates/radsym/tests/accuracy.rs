@@ -521,3 +521,54 @@ fn tilted_circles_are_detected_as_ellipses() {
         }
     }
 }
+
+/// The radius of a target need not be known: radii 15% apart cover any range.
+/// Radii without a target must not hide the one that has one.
+#[test]
+fn one_disc_is_found_over_a_wide_range_of_radii() {
+    let mut radii = vec![5u32];
+    while let Some(&last) = radii.last().filter(|&&r| r < 100) {
+        radii.push((last as f32 * 1.15).ceil() as u32);
+    }
+    for noise in [0.0, 3.0, 10.0] {
+        for i in 0..15 {
+            let radius = 7.0 + 6.0 * i as f32;
+            let data = Scene::new(260, 260)
+                .disc(130.4, 128.7, radius, 180.0)
+                .render(noise, i + 1);
+            let image = ImageView::from_slice(&data, 260, 260).unwrap();
+            let config = DetectCirclesConfig::for_radii(radii.clone()).polarity(Polarity::Bright);
+            let found = detect_circles(&image, &config).unwrap();
+            assert!(
+                found.iter().any(|d| {
+                    dist(d.hypothesis.center, 130.4, 128.7) < 0.2
+                        && (d.hypothesis.radius - radius).abs() < 0.2
+                }),
+                "noise {noise}, radius {radius}: {found:?}"
+            );
+        }
+    }
+}
+
+/// Whatever ends the iterations, a circle that is reported has been fitted to an
+/// edge, which gives it an uncertainty.
+#[test]
+fn circles_without_an_edge_are_failures() {
+    let data = Scene::new(240, 240)
+        .disc(120.4, 118.7, 84.5, 180.0)
+        .render(3.0, 1);
+    let gradient = sobel_gradient(&ImageView::from_slice(&data, 240, 240).unwrap()).unwrap();
+    for start in (30..=110).step_by(4) {
+        for max_iterations in [1, 2, 10] {
+            let mut config = CircleRefineConfig::default();
+            config.max_iterations = max_iterations;
+            let initial = Circle::new(PixelCoord::new(122.0, 118.0), start as f32);
+            let result = refine_circle(&gradient, &initial, &config).unwrap();
+            let failed = matches!(
+                result.status,
+                RefinementStatus::Degenerate | RefinementStatus::OutOfBounds
+            );
+            assert_eq!(result.uncertainty.is_none(), failed, "{result:?}");
+        }
+    }
+}

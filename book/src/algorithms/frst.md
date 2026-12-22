@@ -87,6 +87,10 @@ where $k_n$ is the **smoothing factor** (default 0.5). Smoothing merges nearby
 votes that would otherwise form a speckled peak, particularly important for
 large radii where the ring of voting pixels is thin.
 
+The kernel has height 1, not sum 1; the paper leaves this open. A target then has
+about the same peak at every radius, and the stray votes of radii without a target
+do not hide it.
+
 ### Multi-radius fusion
 
 The full FRST response is the sum across all tested radii:
@@ -114,9 +118,8 @@ Which affected pixels participate depends on the target polarity:
   from flat regions and sensor noise, reducing computation and background
   clutter.
 - **Scale**: each radius is normalized by its own maximum, as in the ECCV 2002
-  paper. Responses of different radii are therefore not comparable, and the
-  strongest one favors small radii. `detect_circles` measures the radius from the
-  gradient profile around each proposal instead.
+  paper, so the responses of different radii are not comparable. `detect_circles`
+  measures the radius from the gradient profile around each proposal instead.
 - **Sign of $M_n$**: the paper subtracts the magnitude at $p_{-\text{ve}}$; this
   implementation adds it, so with `Both` a dark center is a positive peak too.
 - **Rayon parallelism**: when the `rayon` feature is enabled, per-radius

@@ -15,7 +15,7 @@ use crate::core::image_view::{ImageView, OwnedImage};
 use crate::core::nms::{NmsConfig, non_maximum_suppression};
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
-use crate::propose::frst::FrstConfig;
+use crate::propose::frst::{FrstConfig, MIN_SMOOTHING_SIGMA, smoothing_gain};
 
 use super::seed::{Proposal, ProposalSource, SeedPoint};
 
@@ -536,7 +536,8 @@ fn response_single_homography(
         .map(|value| value.abs())
         .fold(0.0, Scalar::max)
         .max(1.0);
-    let m_max = m_data.iter().copied().fold(0.0, Scalar::max).max(1.0);
+    let sigma = config.smoothing_factor * radius;
+    let m_max = m_data.iter().copied().fold(0.0, Scalar::max).max(1.0) / smoothing_gain(sigma);
     let mut response = OwnedImage::<Scalar>::zeros(grid.width, grid.height)?;
     let response_data = response.data_mut();
 
@@ -546,8 +547,7 @@ fn response_single_homography(
         response_data[i] = o_tilde.abs().powf(config.alpha) * m_tilde;
     }
 
-    let sigma = config.smoothing_factor * radius;
-    if sigma > 0.5 {
+    if sigma > MIN_SMOOTHING_SIGMA {
         gaussian_blur_inplace(&mut response, sigma);
     }
 

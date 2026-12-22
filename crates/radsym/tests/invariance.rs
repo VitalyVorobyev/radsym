@@ -4,7 +4,6 @@
 use radsym::{CircleDetection, DetectCirclesConfig, ImageView, Polarity, Proposer, detect_circles};
 
 #[path = "support/scene.rs"]
-#[allow(dead_code)]
 mod scene;
 use scene::{Noise, Scene};
 

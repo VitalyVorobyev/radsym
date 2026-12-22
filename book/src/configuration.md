@@ -194,6 +194,12 @@ e.g., `config.advanced.ray_count = ...`.
 Use tight radii in FrstConfig (e.g., `[3, 5, 7]`) and lower `advanced.normal_search_half_width` in
 EllipseRefineConfig.
 
+**Targets of unknown size:**
+Space the `radii` about 15% apart over the whole range, e.g. 5, 6, 7, 9, 11, 13, ...,
+100. The refinement finds the exact radius. This works for separate targets. In a
+dense pattern the votes of wrong radii meet between the targets, so use a narrow range
+there.
+
 **Noisy images:**
 Increase `gradient_threshold` in FrstConfig/RsdConfig to suppress votes from
 noise. Increase `smoothing_factor` for broader peaks that survive noise.

@@ -9,7 +9,7 @@ use wasm_bindgen::prelude::*;
 use radsym::diagnostics::{Colormap, response_heatmap};
 use radsym::{
     DetectCirclesConfig, DetectEllipsesConfig, FrstConfig, GradientOperator, ImageView, Polarity,
-    Proposer, RefinementStatus, RsdConfig, compute_gradient, detect_circles,
+    Proposer, RefinementStatus, RsdConfig, Uncertainty, compute_gradient, detect_circles,
     detect_circles_with_diagnostics, detect_ellipses, extract_proposals, frst_response,
     frst_response_fused, rsd_response, rsd_response_fused,
 };
@@ -120,8 +120,8 @@ pub fn default_config_json() -> Result<String, JsValue> {
 /// | Method | Type | Stride | Fields |
 /// |--------|------|--------|--------|
 /// | `detect_circles` | `Float32Array` | 4 | `[x, y, radius, score, ...]` |
-/// | `detect_circles_detailed` | `Float32Array` | 8 | `[x, y, r, score, ringness, coverage, degen, status, ...]` |
-/// | `detect_circles_detailed_with` | `Float32Array` | 8 | same layout, for a chosen proposer |
+/// | `detect_circles_detailed` | `Float32Array` | 10 | `[x, y, r, score, ringness, coverage, degen, status, center_sigma, radius_sigma, ...]` |
+/// | `detect_circles_detailed_with` | `Float32Array` | 10 | same layout, for a chosen proposer |
 /// | `detect_ellipses` | `Float32Array` | 8 | `[x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]` |
 /// | `frst_response` | `Float32Array` | 1 | row-major response values |
 /// | `rsd_response` | `Float32Array` | 1 | row-major response values |
@@ -211,11 +211,14 @@ impl RadSymProcessor {
 
     /// Run the full detection pipeline, returning detailed per-detection info.
     ///
-    /// Returns a `Float32Array` with stride 8:
-    /// `[x, y, radius, total_score, ringness, angular_coverage, is_degenerate, status, ...]`
+    /// Returns a `Float32Array` with stride 10:
+    /// `[x, y, radius, total_score, ringness, angular_coverage, is_degenerate, status,
+    /// center_sigma, radius_sigma, ...]`
     ///
     /// - `is_degenerate` is always `0.0`: degenerate candidates are not reported.
     /// - `status`: `0.0` = Converged, `1.0` = MaxIterations.
+    /// - `center_sigma` and `radius_sigma` are the estimated errors in pixels, `NaN`
+    ///   if unknown.
     pub fn detect_circles_detailed(
         &mut self,
         pixels: &[u8],
@@ -275,9 +278,7 @@ impl RadSymProcessor {
         let mut flat = Vec::with_capacity(detections.len() * 8);
         for d in &detections {
             let e = &d.hypothesis;
-            let (center_sigma, radius_sigma) = d
-                .uncertainty
-                .map_or((f32::NAN, f32::NAN), |u| (u.center_sigma(), u.radius_sigma));
+            let (center_sigma, radius_sigma) = sigmas(d.uncertainty);
             flat.extend([e.center.x, e.center.y, e.semi_major, e.semi_minor, e.angle]);
             flat.extend([d.score.total, center_sigma, radius_sigma]);
         }
@@ -653,6 +654,11 @@ fn parse_proposer(name: &str) -> Result<Proposer, JsValue> {
     }
 }
 
+/// Center and radius sigma, `NaN` if unknown.
+fn sigmas(uncertainty: Option<Uncertainty>) -> (f32, f32) {
+    uncertainty.map_or((f32::NAN, f32::NAN), |u| (u.center_sigma(), u.radius_sigma))
+}
+
 /// Run the pipeline and pack the detections into the stride-8 layout of
 /// `detect_circles_detailed`.
 fn detect_detailed(
@@ -664,6 +670,7 @@ fn detect_detailed(
         .iter()
         .zip(&diagnostics.score_breakdowns)
         .flat_map(|(d, breakdown)| {
+            let (center_sigma, radius_sigma) = sigmas(d.uncertainty);
             [
                 d.hypothesis.center.x,
                 d.hypothesis.center.y,
@@ -673,6 +680,8 @@ fn detect_detailed(
                 breakdown.angular_coverage,
                 f32::from(u8::from(breakdown.is_degenerate)),
                 status_code(d.status),
+                center_sigma,
+                radius_sigma,
             ]
         })
         .collect())
@@ -734,7 +743,7 @@ mod tests {
         let image = ImageView::from_slice(&data, 160, 100).unwrap();
         let config = DetectCirclesConfig::for_radii([9, 10, 11]).polarity(Polarity::Bright);
         let near = |flat: &[f32], x: f32, y: f32| {
-            flat.chunks(8)
+            flat.chunks(10)
                 .any(|d| (d[0] - x).hypot(d[1] - y) < 0.5 && (d[2] - 10.0).abs() < 0.5)
         };
         for proposer in PROPOSERS {
@@ -747,7 +756,7 @@ mod tests {
             let some = detect_detailed(&image, &cropped.proposer(proposer)).unwrap();
             assert!(near(&some, 120.0, 60.0), "{proposer:?}: {some:?}");
             assert!(
-                some.chunks(8).all(|d| d[0] >= 80.0),
+                some.chunks(10).all(|d| d[0] >= 80.0),
                 "{proposer:?}: {some:?}"
             );
         }

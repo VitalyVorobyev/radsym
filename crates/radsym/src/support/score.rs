@@ -133,12 +133,14 @@ impl Default for ScoringConfig {
     }
 }
 
-/// Score the edge along a contour given as points with outward unit normals.
+/// Score the edge along a contour given as points with outward unit normals. The
+/// edge may lie `annulus_margin` off the contour, but at most `max_offset` pixels.
 fn score_contour(
     gradient: &GradientField,
     center: PixelCoord,
     contour: impl Iterator<Item = Option<(PixelCoord, Vector2<Scalar>)>>,
     polarity: Polarity,
+    max_offset: Scalar,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
     let contour: Vec<_> = contour.collect();
@@ -147,7 +149,7 @@ fn score_contour(
         .flatten()
         .map(|(p, _)| (p - center).norm())
         .fold(Scalar::INFINITY, Scalar::min);
-    let margin = config.annulus_margin * min_radius;
+    let margin = (config.annulus_margin * min_radius).min(max_offset);
     if !margin.is_finite() || margin <= 0.0 {
         return SupportScoreBreakdown::DEGENERATE;
     }
@@ -265,21 +267,30 @@ pub fn score_circle_support_detailed(
     circle: &Circle,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
-    score_circle_with_polarity(gradient, circle, Polarity::Both, config)
+    score_circle_with_polarity(gradient, circle, Polarity::Both, Scalar::INFINITY, config)
 }
 
-/// [`score_circle_support_detailed`] restricted to edges of one polarity.
+/// [`score_circle_support_detailed`] restricted to edges of one polarity that are
+/// at most `max_offset` pixels off the contour.
 pub(crate) fn score_circle_with_polarity(
     gradient: &GradientField,
     circle: &Circle,
     polarity: Polarity,
+    max_offset: Scalar,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
     let contour = directions(config.num_angular_samples).map(|(cos, sin)| {
         let normal = Vector2::new(cos, sin);
         Some((circle.center + circle.radius * normal, normal))
     });
-    score_contour(gradient, circle.center, contour, polarity, config)
+    score_contour(
+        gradient,
+        circle.center,
+        contour,
+        polarity,
+        max_offset,
+        config,
+    )
 }
 
 /// Score how strongly the local image evidence supports an ellipse hypothesis.
@@ -301,14 +312,16 @@ pub fn score_ellipse_support_detailed(
     ellipse: &Ellipse,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
-    score_ellipse_with_polarity(gradient, ellipse, Polarity::Both, config)
+    score_ellipse_with_polarity(gradient, ellipse, Polarity::Both, Scalar::INFINITY, config)
 }
 
-/// [`score_ellipse_support_detailed`] restricted to edges of one polarity.
+/// [`score_ellipse_support_detailed`] restricted to edges of one polarity that are
+/// at most `max_offset` pixels off the contour.
 pub(crate) fn score_ellipse_with_polarity(
     gradient: &GradientField,
     ellipse: &Ellipse,
     polarity: Polarity,
+    max_offset: Scalar,
     config: &ScoringConfig,
 ) -> SupportScoreBreakdown {
     let (sin_a, cos_a) = ellipse.angle.sin_cos();
@@ -318,7 +331,14 @@ pub(crate) fn score_ellipse_with_polarity(
         let normal = rotate(b * cos, a * sin).try_normalize(1e-8)?;
         Some((ellipse.center + rotate(a * cos, b * sin), normal))
     });
-    score_contour(gradient, ellipse.center, contour, polarity, config)
+    score_contour(
+        gradient,
+        ellipse.center,
+        contour,
+        polarity,
+        max_offset,
+        config,
+    )
 }
 
 /// Score support for a circle of the rectified frame, on its contour mapped to
@@ -355,7 +375,14 @@ pub fn score_rectified_circle_support_detailed(
             .try_normalize(1e-8)?;
         Some((image_point, image_normal))
     });
-    score_contour(gradient, center, contour, Polarity::Both, config)
+    score_contour(
+        gradient,
+        center,
+        contour,
+        Polarity::Both,
+        Scalar::INFINITY,
+        config,
+    )
 }
 
 #[cfg(test)]
@@ -503,5 +530,22 @@ mod tests {
             "expected usable rectified coverage, got {}",
             score.angular_coverage
         );
+    }
+
+    /// A wrong circle must not get the score of a strong edge farther away.
+    #[test]
+    fn max_offset_excludes_other_edges() {
+        let size = 200;
+        let data = make_ring_u8(size, 100.0, 100.0, 0.0, 80.0);
+        let gradient = sobel_gradient(&ImageView::from_slice(&data, size, size).unwrap()).unwrap();
+        let score = |radius, max_offset| {
+            let circle = Circle::new(PixelCoord::new(100.0, 100.0), radius);
+            let config = ScoringConfig::default();
+            score_circle_with_polarity(&gradient, &circle, Polarity::Bright, max_offset, &config)
+                .total
+        };
+        assert!(score(68.0, Scalar::INFINITY) > 0.8);
+        assert_eq!(score(68.0, 2.0), 0.0);
+        assert!(score(80.0, 2.0) > 0.8);
     }
 }

@@ -335,15 +335,15 @@ fn test_detect_circles_detailed_stride_and_values() {
         .expect("detect_circles_detailed should succeed");
     assert!(result.length() > 0, "should detect at least one circle");
     assert_eq!(
-        result.length() % 8,
+        result.length() % 10,
         0,
-        "result length must be multiple of 8"
+        "result length must be multiple of 10"
     );
 
     let data: Vec<f32> = result.to_vec();
-    let count = data.len() / 8;
+    let count = data.len() / 10;
     for i in 0..count {
-        let base = i * 8;
+        let base = i * 10;
         let total = data[base + 3];
         let ringness = data[base + 4];
         let coverage = data[base + 5];
@@ -382,7 +382,7 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
     // Also get stride-4 result to verify count matches
     let wasm_basic = processor.detect_circles(&rgba, w, h).unwrap();
     assert_eq!(
-        wasm_data.len() / 8,
+        wasm_data.len() / 10,
         wasm_basic.length() as usize / 4,
         "detailed and basic must have same detection count"
     );
@@ -398,7 +398,7 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
 
     assert_eq!(
         wasm_data.len(),
-        detections.len() * 8,
+        detections.len() * 10,
         "detection count mismatch"
     );
     for (i, (det, breakdown)) in detections
@@ -406,7 +406,7 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
         .zip(&diagnostics.score_breakdowns)
         .enumerate()
     {
-        let base = i * 8;
+        let base = i * 10;
         assert_eq!(wasm_data[base], det.hypothesis.center.x, "det {i} x");
         assert_eq!(wasm_data[base + 1], det.hypothesis.center.y, "det {i} y");
         assert_eq!(wasm_data[base + 2], det.hypothesis.radius, "det {i} r");
@@ -427,6 +427,9 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
             _ => -1.0,
         };
         assert_eq!(wasm_data[base + 7], expected_status, "det {i} status");
+        let uncertainty = det.uncertainty.unwrap();
+        assert_eq!(wasm_data[base + 8], uncertainty.center_sigma(), "det {i}");
+        assert_eq!(wasm_data[base + 9], uncertainty.radius_sigma, "det {i}");
     }
 }
 

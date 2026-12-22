@@ -209,6 +209,8 @@ pub(crate) fn refine_circle_with_polarity(
         })
     };
 
+    let mut status = RefinementStatus::MaxIterations;
+    let mut iterations = 0;
     for iter in 0..config.max_iterations {
         // Step 1: Refine center
         // The first band has to reach the edge from the initial radius; once the
@@ -252,25 +254,27 @@ pub(crate) fn refine_circle_with_polarity(
         let radius_shift = (new_radius - radius).abs();
         center = new_center;
         radius = new_radius;
+        iterations = iter + 1;
         if residual < config.convergence_tol && radius_shift < config.convergence_tol {
-            let Some((circle, uncertainty)) =
-                fit_circle_contour(gradient, &Circle::new(center, radius))
-            else {
-                let status = RefinementStatus::Degenerate;
-                return stopped(center, radius, status, residual, iter + 1);
-            };
-            return Ok(RefinementResult {
-                hypothesis: circle,
-                status: RefinementStatus::Converged,
-                residual,
-                iterations: iter + 1,
-                uncertainty: Some(uncertainty),
-            });
+            status = RefinementStatus::Converged;
+            break;
         }
     }
 
-    let status = RefinementStatus::MaxIterations;
-    stopped(center, radius, status, residual, config.max_iterations)
+    // A circle that is not on an edge is not a result.
+    let Some((hypothesis, uncertainty)) =
+        fit_circle_contour(gradient, &Circle::new(center, radius))
+    else {
+        let status = RefinementStatus::Degenerate;
+        return stopped(center, radius, status, residual, iterations);
+    };
+    Ok(RefinementResult {
+        hypothesis,
+        status,
+        residual,
+        iterations,
+        uncertainty: Some(uncertainty),
+    })
 }
 
 /// Fit the circle to its whole edge.

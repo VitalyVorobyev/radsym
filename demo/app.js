@@ -323,10 +323,11 @@ function run() {
 
 function parseDetections(arr) {
   const out = [];
-  for (let i = 0; i + 7 < arr.length; i += 8) {
+  for (let i = 0; i + 9 < arr.length; i += 10) {
     out.push({
       x: arr[i], y: arr[i + 1], r: arr[i + 2], score: arr[i + 3],
       ringness: arr[i + 4], coverage: arr[i + 5], degenerate: arr[i + 6] > 0.5, status: arr[i + 7] | 0,
+      centerSigma: arr[i + 8], radiusSigma: arr[i + 9],
     });
   }
   return out;
@@ -599,6 +600,8 @@ function renderInspector(d) {
     cell('center x', d.x.toFixed(2)) +
     cell('center y', d.y.toFixed(2)) +
     cell('radius', d.r.toFixed(2)) +
+    cell('center error', '± ' + d.centerSigma.toFixed(3)) +
+    cell('radius error', '± ' + d.radiusSigma.toFixed(3)) +
     cell('score', d.score.toFixed(3)) +
     cell('ringness', d.ringness.toFixed(3)) +
     cell('coverage', d.coverage.toFixed(3)) +

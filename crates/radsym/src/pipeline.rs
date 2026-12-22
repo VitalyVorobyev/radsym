@@ -54,6 +54,9 @@ pub enum Proposer {
 pub struct DetectCirclesConfig {
     /// Candidate FRST voting radii, in pixels; at least one, each at least 1.
     ///
+    /// For separate targets of unknown size, radii about 15% apart cover a wide
+    /// range. A dense pattern needs a narrow one.
+    ///
     /// The single source of truth for the radii the pipeline votes over:
     /// `advanced.frst` carries no radii of its own ([`detect_circles`] combines
     /// the two to build the working FRST config).
@@ -127,6 +130,10 @@ pub struct DetectCirclesAdvanced {
 /// Default of [`DetectCirclesConfig::min_score`]: above what refined proposals
 /// score in pure noise (`noise_gives_no_detections` in `tests/accuracy.rs`).
 const DEFAULT_MIN_SCORE: Scalar = 0.5;
+
+/// A refined shape has to lie on its edge, up to this many pixels. Otherwise a
+/// wrong shape gets the score of a strong edge nearby.
+const MAX_EDGE_OFFSET: Scalar = 2.0;
 
 /// Further attempts of [`detect_ellipses`] to refine a proposal.
 const ELLIPSE_RESTARTS: usize = 2;
@@ -398,9 +405,9 @@ pub fn detect_circles_with_diagnostics<P: SourcePixel>(
             let refinement = &config.advanced.refinement;
             refine_circle_with_polarity(gradient, circle, config.polarity, refinement)
         },
-        |gradient, circle| {
+        |gradient, circle, max_offset| {
             let scoring = &config.advanced.scoring;
-            score_circle_with_polarity(gradient, circle, config.polarity, scoring)
+            score_circle_with_polarity(gradient, circle, config.polarity, max_offset, scoring)
         },
     )
 }
@@ -463,9 +470,9 @@ pub fn detect_ellipses_with_diagnostics<P: SourcePixel>(
             }
             Ok(result)
         },
-        |gradient, ellipse| {
+        |gradient, ellipse, max_offset| {
             let scoring = &search.advanced.scoring;
-            score_ellipse_with_polarity(gradient, ellipse, search.polarity, scoring)
+            score_ellipse_with_polarity(gradient, ellipse, search.polarity, max_offset, scoring)
         },
     )
 }
@@ -516,7 +523,7 @@ fn run_detection<P: SourcePixel, T: Shape>(
     image: &ImageView<'_, P>,
     config: &DetectCirclesConfig,
     refine: impl Fn(&GradientField, &Circle) -> Result<RefinementResult<T>> + Sync,
-    score: impl Fn(&GradientField, &T) -> SupportScoreBreakdown + Sync,
+    score: impl Fn(&GradientField, &T, Scalar) -> SupportScoreBreakdown + Sync,
 ) -> Result<(Vec<Detection<T>>, DetectionDiagnostics)> {
     // Crop to the region of interest (the full frame when `roi` is None). The
     // returned view is a zero-copy, stride-preserving window, so the gradient
@@ -539,7 +546,7 @@ fn run_detection<P: SourcePixel, T: Shape>(
 
     // Give each proposal its own radius: the strongest circular edge around it
     // within the voted range. The per-radius FRST responses cannot tell, because
-    // each is normalized by its own maximum and so favors small radii.
+    // each is normalized by its own maximum.
     let radius_range = (
         config
             .radii
@@ -582,10 +589,10 @@ fn run_detection<P: SourcePixel, T: Shape>(
         let refined = refine(&gradient, &circle)?;
         Ok(match refined.status {
             RefinementStatus::Degenerate | RefinementStatus::OutOfBounds => {
-                (None, score(&gradient, &circle.into()))
+                (None, score(&gradient, &circle.into(), Scalar::INFINITY))
             }
             _ => {
-                let breakdown = score(&gradient, &refined.hypothesis);
+                let breakdown = score(&gradient, &refined.hypothesis, MAX_EDGE_OFFSET);
                 (Some(refined), breakdown)
             }
         })
