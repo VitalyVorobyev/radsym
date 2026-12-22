@@ -10,7 +10,7 @@ refinement. CPU-first, deterministic, composable tools — not a monolithic pipe
 cargo fmt --all                                                    # format
 cargo clippy --workspace --all-targets --all-features -- -D warnings  # lint
 cargo test --workspace --all-features                              # test (all)
-cargo test --workspace --no-default-features                       # test (minimal)
+cargo test -p radsym --no-default-features                         # test (minimal; --workspace would re-enable rayon via radsym-py)
 cargo bench                                                        # benchmarks
 wasm-pack build crates/radsym-wasm --target web                    # WASM build
 wasm-pack test --safari --headless --release crates/radsym-wasm    # WASM tests (Safari)

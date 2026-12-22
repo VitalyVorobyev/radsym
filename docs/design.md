@@ -32,7 +32,7 @@ The dependency graph is strictly layered:
 ```
 core  <--  propose
 core  <--  support
-core  <--  refine
+core + support  <--  refine
 core + propose  <--  affine
 all modules  <--  diagnostics
 ```
@@ -45,10 +45,10 @@ internal separation. See [ADR-006](decisions/006-single-crate.md).
 
 The canonical pipeline for circle detection:
 
-1. **Image input**: `ImageView<'_, u8>` — borrowed, zero-copy, stride-aware
+1. **Image input**: `ImageView<'_, T>` (`u8`, `u16` or `f32`) — borrowed, zero-copy, stride-aware
 2. **Gradient**: `sobel_gradient()` -> `GradientField` (gx, gy as `OwnedImage`)
 3. **Proposals**: `frst_response()` -> `OwnedImage` -> `extract_proposals()` -> `Vec<Proposal>`
-4. **Scoring**: `score_circle_support()` -> `SupportScore` (ringness + coverage)
+4. **Scoring**: `score_circle_support()` -> `SupportScore` (from ringness + coverage)
 5. **Refinement**: `refine_circle()` -> `RefinementResult<Circle>`
 
 Each step is a pure function. No global state, no configuration singletons.
@@ -92,8 +92,8 @@ Polarity-selective (bright-on-dark, dark-on-bright, or both).
 Source: Barnes, Zelinsky, Fletcher, IEEE T-ITS 2008
 
 Simplified FRST: drops the orientation accumulator, votes magnitude only.
-~2x faster at the cost of weaker discrimination against non-symmetric
-structures. Suitable for real-time applications.
+About 1.15x faster (the blur dominates both) at the cost of weaker
+discrimination against non-symmetric structures.
 
 ### Parthasarathy radial center
 
@@ -131,6 +131,7 @@ are found (empty region, edge of image).
 ## Testing strategy
 
 All algorithms are tested on synthetic images:
+- Anti-aliased, noisy discs and rings with known geometry (`tests/accuracy.rs`)
 - Gaussian blobs for radial center accuracy
 - Binary rings for annulus sampling and scoring
 - Multi-target images for proposal extraction

@@ -28,11 +28,11 @@ orientation image $O_n$ and a magnitude image $M_n$, which are combined as:
 $$F_n = \lvert \tilde{O}_n \rvert^{\alpha} \cdot \tilde{M}_n$$
 
 where $\alpha$ controls radial strictness and $\tilde{\cdot}$ denotes
-Gaussian-smoothed, clamped accumulators. The per-radius responses are summed
-into a final `ResponseMap`.
+accumulators normalized by their maximum. Each $F_n$ is Gaussian-smoothed and
+the per-radius responses are summed into a final `ResponseMap`.
 
-An alternative proposer, **RSD** (Barnes et al. 2008), uses a faster
-single-radius voting scheme optimized for real-time applications.
+An alternative proposer, **RSD** (Barnes et al. 2008), drops the
+orientation image and votes gradient magnitude only.
 
 **Non-maximum suppression** (`extract_proposals`) then picks local peaks from
 the response map, returning a ranked list of `Proposal` values.
@@ -69,20 +69,19 @@ $$\text{total} = w_r \cdot \text{ringness} + w_c \cdot \text{coverage}$$
 where the weights $w_r$ and $w_c$ are set in `ScoringConfig`. Proposals whose
 `total` falls below a threshold are discarded.
 
-`score_circle_support` and `score_ellipse_support` return a
-`SupportScoreBreakdown`, which carries the headline `total` alongside the
-`ringness`, `angular_coverage`, and `is_degenerate` components. The compact
-`SupportScore` — just `{ total }` — is the result-tier score stored on each
-`CircleDetection`; obtain it from a breakdown via `SupportScoreBreakdown::score`
-or the `From` impl. The full breakdowns for a `detect_circles` run are exposed
+`score_circle_support` and `score_ellipse_support` return a `SupportScore` —
+just `{ total }`, the score stored on each `CircleDetection`. Their
+`score_circle_support_detailed` and `score_ellipse_support_detailed` variants
+return a `SupportScoreBreakdown`, which adds the `ringness`,
+`angular_coverage`, and `is_degenerate` components. The full breakdowns for a `detect_circles` run are exposed
 through the diagnostics channel (see below).
 
 ### Key types
 
 | Input | Output |
 |-------|--------|
-| `GradientField` + `Circle` + `ScoringConfig` | `SupportScoreBreakdown` |
-| `GradientField` + `Ellipse` + `ScoringConfig` | `SupportScoreBreakdown` |
+| `GradientField` + `Circle` + `ScoringConfig` | `SupportScore` |
+| `GradientField` + `Ellipse` + `ScoringConfig` | `SupportScore` |
 
 ## Stage 3: Refine
 
@@ -91,20 +90,21 @@ through the diagnostics channel (see below).
 Refinement operates in two layers:
 
 1. **Center refinement** via the Parthasarathy radial center algorithm (Nature
-   Methods, 2012). Each pixel in a local patch defines a line through its
+   Methods, 2012). Each pixel in a local region defines a line through its
    position along its gradient direction. The subpixel center is the
    least-squares intersection of all such lines — a closed-form weighted linear
    solve, non-iterative and fast.
 
-2. **Shape refinement** via iterative least-squares. Given the refined center,
-   gradient-weighted points on the annulus are fit to a circle (Kasa, 1976) or
-   an ellipse (Fitzgibbon et al., 1999). The fit updates the shape parameters,
-   a new annulus is sampled, and the process repeats until convergence or the
-   iteration limit.
+2. **Shape refinement.** For a circle, the radius moves to the peak of the mean
+   radial gradient, and both steps repeat until neither center nor radius moves
+   (see [circle refinement](algorithms/circle-fit.md)). For an ellipse, edge
+   points are searched along rays and fitted by a trimmed Gauss-Newton solver
+   (see [ellipse refinement](algorithms/ellipse-refine.md)).
 
 The output is a `RefinementResult<H>` parameterized by the hypothesis type
-(`Circle` or `Ellipse`). It contains the refined hypothesis, an RMS residual,
-the iteration count, and a `RefinementStatus` flag (`Converged`,
+(`Circle` or `Ellipse`). It contains the refined hypothesis, a residual (the
+last center shift for circles, the RMS fit residual for ellipses), the
+iteration count, and a `RefinementStatus` flag (`Converged`,
 `MaxIterations`, `Degenerate`, or `OutOfBounds`).
 
 ### Key types

@@ -11,10 +11,12 @@ produce a sparse set of well-separated candidate centers.
 
 For each pixel in the response map:
 
-1. Check if the pixel value exceeds `threshold`. Skip if not.
+1. Skip the pixel if its value is below `threshold`. Pixels closer than `radius`
+   to the image border are never peaks.
 2. Compare against all pixels within a square window of half-size `radius`.
-   The pixel must be strictly greater than every neighbor in the window to
-   qualify as a peak.
+   No neighbor in the window may be greater. Of several equal maxima, such as the
+   flat top left by a target centered between two pixels, the first in raster
+   order is kept.
 3. Collect all qualifying peaks and sort by descending score.
 4. Truncate to `max_detections` entries.
 

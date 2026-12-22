@@ -12,7 +12,7 @@
 - [FRST: Fast Radial Symmetry Transform](algorithms/frst.md)
 - [RSD: Radial Symmetry Detector](algorithms/rsd.md)
 - [Radial Center Refinement](algorithms/radial-center.md)
-- [Kasa Circle Fit](algorithms/circle-fit.md)
+- [Circle Refinement and Kasa Fit](algorithms/circle-fit.md)
 - [Ellipse Refinement](algorithms/ellipse-refine.md)
 - [GFRS: Generalized Fast Radial Symmetry](algorithms/gfrs.md)
 - [Homography-Aware Extensions](algorithms/homography.md)

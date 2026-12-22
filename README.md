@@ -12,10 +12,10 @@ finding circles and ellipses in images.
 
 ## Why radsym?
 
-- **Fast** — FRST and RSD proposals run in a single pass over the gradient field
-- **Accurate** — Parthasarathy radial center achieves subpixel localization
+- **Fast** — cache-blocked voting, optionally parallel, with single-pass fused variants
+- **Accurate** — subpixel centers and radii, tested against ground truth
 - **Composable** — use any stage independently: propose, score, refine
-- **Minimal deps** — `nalgebra` + `thiserror`, nothing else required
+- **Minimal deps** — `nalgebra`, `thiserror` and the small `box-image-pyramid`; no OpenCV
 - **Deterministic** — same input always produces the same output
 
 ## Pipeline overview
@@ -57,7 +57,7 @@ let image = ImageView::from_slice(&data, size, size).unwrap();
 let config = DetectCirclesConfig::for_radii([9, 10, 11])
     .polarity(Polarity::Bright)
     .radius_hint(10.0)
-    .min_score(0.2);
+    .min_score(0.7);
 let detections = detect_circles(&image, &config).unwrap();
 
 for det in &detections {
@@ -99,8 +99,8 @@ let proposals = extract_proposals(&response, &nms, Polarity::Bright);
 
 if let Some(best) = proposals.first() {
     let circle = Circle::new(best.seed.position, 10.0);
-    // score_circle_support returns a SupportScoreBreakdown; `.total` is the
-    // headline score, `.ringness` / `.angular_coverage` the components.
+    // For the components of the score (`ringness`, `angular_coverage`) call
+    // `score_circle_support_detailed`.
     let score = score_circle_support(&gradient, &circle, &ScoringConfig::default());
     assert!(score.total >= 0.0);
 }
@@ -115,7 +115,7 @@ struct literals.
 
 | Module | Purpose |
 |--------|---------|
-| `core` | Types, image views, geometry, gradient, NMS, pyramids, Kåsa circle fit |
+| `core` | Types, image views, geometry, gradient, NMS, pyramids |
 | `propose` | Center voting: FRST (Loy & Zelinsky 2002), RSD (Barnes et al. 2008) |
 | `support` | Annulus gradient sampling, support scoring |
 | `refine` | Parthasarathy radial center (2012), iterative circle/ellipse fit |
@@ -123,23 +123,39 @@ struct literals.
 | `affine` | GFRS elliptical voting (Ni et al. 2012) -- feature-gated |
 
 The crate root re-exports the common detect-score-refine contract. Low-level
-helpers stay under their module paths: circle fitting under
-`core::circle_fit`, pyramids under `core::pyramid`, support evidence under
-`support::evidence`, and visualization under `diagnostics`.
+helpers stay under their module paths: pyramids under `core::pyramid`,
+non-maximum suppression under `core::nms`, and visualization under
+`diagnostics`.
 
 ## Feature flags
 
-All features are opt-in. The default build has zero optional dependencies.
+All features are opt-in.
 
 | Feature | What it enables |
 |---------|----------------|
 | `rayon` | Parallel proposal voting (multi-radius, fused and multi-band); output identical to the sequential build |
 | `image-io` | PNG/JPEG image loading via the `image` crate |
-| `tracing` | Structured logging |
+| `tracing` | Log events from the pyramid dependency; radsym itself emits none yet |
 | `affine` | Experimental affine-aware extensions (GFRS) |
 | `serde` | Serialization for configs and results |
 | `schemars` | `JsonSchema` for the detection config types (implies `serde`); schema in `schemas/detect_circles_config.json` |
 | `unsafe-opt` | Unchecked-indexing fast paths in the voting hot loops (RSD/FRST scatter); identical output to the safe build |
+
+## Known limitations
+
+- **The support score is a ranking, not a probability.** It ignores edge
+  strength and polarity: circles in pure noise score 0.58 to 0.76, a clean disc
+  0.99 and a noisy one about 0.88. Set `min_score` from your own images; values
+  below 0.6 reject almost nothing.
+- **Detections can carry a failed refinement.** Check `status`: only `Converged`
+  means that the circle was refined.
+- **Near-duplicates are not merged.** Several proposals can converge to the same
+  circle.
+- **`gradient_threshold` is in input units**, so it depends on bit depth.
+- **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the
+  simplest way to speed up detection.
+
+See the [roadmap](docs/ROADMAP.md) for what is planned.
 
 ## Conventions
 

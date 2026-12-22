@@ -1,11 +1,35 @@
-# Kasa Circle Fit
+# Circle Refinement and Kasa Fit
+
+## Circle refinement
+
+`refine_circle` improves the center and radius of a circle hypothesis. It
+alternates two steps until neither moves by more than `convergence_tol`:
+
+1. **Center.** A [radial-center fit](radial-center.md) over the annulus around the
+   current circle: `annulus_margin` wide on either side in the first iteration,
+   half of that afterwards. An annulus holds the edge at any radius and leaves out
+   structure inside and around it.
+2. **Radius.** The signed gradient, projected on the outward direction, is averaged
+   over the circle for each radius within `annulus_margin` of the initial one. The
+   radius moves to the peak of that profile, with parabolic subpixel
+   interpolation. The signed average cancels noise and adds up along a concentric
+   edge. If several edges are in range, the strongest one wins.
+
+On synthetic anti-aliased discs of radius 8 to 40 px with noise up to 5 gray
+levels, started up to 20% off in radius, center and radius errors stay below
+0.2 px (`crates/radsym/tests/accuracy.rs`).
+
+# Kasa circle fit
+
+The homography-aware refinement and reranking fit circles to edge points with the
+Kasa method below. It is internal to the crate.
 
 ## Problem
 
 Given a set of 2D points $\{(x_i, y_i)\}_{i=1}^{N}$ (possibly with
 associated weights $w_i$), fit a circle that best approximates the point set.
-This arises in radsym when refining ring-shaped support regions or when
-converting annulus edge samples into a circle hypothesis.
+This arises in radsym when edge samples are converted into a circle
+hypothesis.
 
 ## Algorithm
 
@@ -97,6 +121,9 @@ decomposition fails, the fit is rejected and the function returns `None`.
 
 ## Implementation notes
 
+- **Conditioning**: the system is accumulated in `f64` relative to the centroid of
+  the points. In raw `f32` coordinates it loses several pixels of accuracy 1000 px
+  from the origin.
 - **Minimum point count**: at least 3 points are required (a circle has 3
   degrees of freedom). Fewer points return `None`.
 - **Weight clamping**: in `fit_circle_weighted`, each weight is clamped to a
@@ -107,35 +134,6 @@ decomposition fails, the fit is rejected and the function returns `None`.
 - **Bias note**: the Kasa method is known to exhibit a systematic bias toward
   smaller radii when points cover only a short arc. For full or near-full
   arcs the bias is negligible.
-
-## Configuration
-
-The circle fit functions take no configuration struct. All behavior is
-controlled through function parameters:
-
-| Parameter | Description |
-|-----------|-------------|
-| `points: &[PixelCoord]` | Slice of 2D points on or near the circle |
-| `weights: &[Scalar]` | Per-point weights (weighted variant only) |
-
-## API usage
-
-```rust
-use radsym::core::circle_fit::{fit_circle, fit_circle_weighted};
-use radsym::core::coords::PixelCoord;
-
-// Unweighted fit
-let points: Vec<PixelCoord> = /* edge samples */;
-if let Some(circle) = fit_circle(&points) {
-    println!("center=({}, {}), r={}", circle.center.x, circle.center.y, circle.radius);
-}
-
-// Weighted fit
-let weights: Vec<f32> = /* per-point confidence */;
-if let Some(circle) = fit_circle_weighted(&points, &weights) {
-    // ...
-}
-```
 
 ## Reference
 
