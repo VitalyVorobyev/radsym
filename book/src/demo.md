@@ -46,5 +46,5 @@ open http://localhost:8080/demo/
 |-----------|--------|-------------|
 | **FRST** | `frst_response` | Multi-radius voting with orientation accumulator |
 | **FRST (fused)** | `frst_response_fused` | Single-pass fused variant, faster |
-| **RSD** | `rsd_response` | Magnitude-only voting, ~2x faster than FRST |
+| **RSD** | `rsd_response` | Magnitude-only voting, about as fast as FRST |
 | **RSD (fused)** | `rsd_response_fused` | Single-pass fused RSD |

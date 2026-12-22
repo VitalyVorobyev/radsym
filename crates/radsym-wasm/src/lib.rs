@@ -327,7 +327,7 @@ impl RadSymProcessor {
 
     /// Compute the RSD response map (multi-radius, magnitude-only voting).
     ///
-    /// ~2× faster than FRST but with lower discrimination. Returns a
+    /// About as fast as FRST, with lower discrimination. Returns a
     /// `Float32Array` of length `width * height` (row-major).
     pub fn rsd_response(
         &mut self,

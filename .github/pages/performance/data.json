@@ -1,10 +1,10 @@
 {
   "meta": {
     "cpu": "Apple M4 Pro",
-    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
-    "git_sha": "a2646e4",
-    "git_dirty": true,
-    "generated": "2026-07-05T21:00:51Z",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "git_sha": "c8ad745",
+    "git_dirty": false,
+    "generated": "2026-12-22T15:59:57Z",
     "repeats": 50,
     "warmup": 5,
     "threads": "single",
@@ -27,13 +27,13 @@
         14
       ],
       "detections": 1,
-      "gradient_ms": 0.152,
-      "voting_ms": 12.022,
-      "extract_ms": 2.052,
-      "score_ms": 0.003,
-      "refine_ms": 0.004,
-      "end_to_end_ms": 14.557,
-      "note": "One radius-12 disk through detect_circles. Voting dominates because there is one proposal to score and refine."
+      "gradient_ms": 0.201,
+      "voting_ms": 12.426,
+      "extract_ms": 1.902,
+      "score_ms": 0.004,
+      "refine_ms": 0.017,
+      "end_to_end_ms": 14.173,
+      "note": "One radius-12 disk through detect_circles. Voting dominates because there is one proposal to refine and score."
     },
     {
       "label": "Ring grid",
@@ -50,13 +50,13 @@
         24,
         26
       ],
-      "detections": 130,
-      "gradient_ms": 0.232,
-      "voting_ms": 10.143,
-      "extract_ms": 3.194,
-      "score_ms": 14.182,
-      "refine_ms": 27.926,
-      "end_to_end_ms": 55.984,
+      "detections": 129,
+      "gradient_ms": 0.302,
+      "voting_ms": 10.618,
+      "extract_ms": 3.055,
+      "score_ms": 16.045,
+      "refine_ms": 33.074,
+      "end_to_end_ms": 63.242,
       "note": "Each ring's outer (rose) and inner (blue) ellipse via RSD centre voting + local ellipse refinement. Finds all 63 labelled markers, with a mean error of about 0.5 px in the centre and 0.4 px in the axes. Two ellipse fits per ring make refinement the largest stage."
     },
     {
@@ -77,12 +77,12 @@
         32
       ],
       "detections": 3,
-      "gradient_ms": 0.1,
-      "voting_ms": 1.439,
-      "extract_ms": 0.357,
-      "score_ms": 0.058,
-      "refine_ms": 1.686,
-      "end_to_end_ms": 3.597,
+      "gradient_ms": 0.103,
+      "voting_ms": 1.395,
+      "extract_ms": 0.351,
+      "score_ms": 0.04,
+      "refine_ms": 1.742,
+      "end_to_end_ms": 3.602,
       "note": "Generated image with a large tilted hole and two smaller ones, detected on a pyramid level and refined as ellipses. tests/perf_export_surf.rs checks the result. The downsampling is part of the gradient bar."
     }
   ],
@@ -93,85 +93,85 @@
         "algo": "frst",
         "variant": "unfused",
         "size": 256,
-        "ms": 2.019,
-        "melems_per_s": 32.5
+        "ms": 1.346,
+        "melems_per_s": 48.7
       },
       {
         "algo": "frst",
         "variant": "fused",
         "size": 256,
-        "ms": 0.85,
-        "melems_per_s": 77.1
+        "ms": 0.271,
+        "melems_per_s": 242.3
       },
       {
         "algo": "rsd",
         "variant": "unfused",
         "size": 256,
-        "ms": 1.803,
-        "melems_per_s": 36.3
+        "ms": 1.301,
+        "melems_per_s": 50.4
       },
       {
         "algo": "rsd",
         "variant": "fused",
         "size": 256,
-        "ms": 0.846,
-        "melems_per_s": 77.5
+        "ms": 0.263,
+        "melems_per_s": 249.1
       },
       {
         "algo": "frst",
         "variant": "unfused",
         "size": 512,
-        "ms": 8.12,
-        "melems_per_s": 32.3
+        "ms": 5.303,
+        "melems_per_s": 49.4
       },
       {
         "algo": "frst",
         "variant": "fused",
         "size": 512,
-        "ms": 3.421,
-        "melems_per_s": 76.6
+        "ms": 1.057,
+        "melems_per_s": 248.0
       },
       {
         "algo": "rsd",
         "variant": "unfused",
         "size": 512,
-        "ms": 7.25,
-        "melems_per_s": 36.2
+        "ms": 5.078,
+        "melems_per_s": 51.6
       },
       {
         "algo": "rsd",
         "variant": "fused",
         "size": 512,
-        "ms": 3.421,
-        "melems_per_s": 76.6
+        "ms": 1.041,
+        "melems_per_s": 251.8
       },
       {
         "algo": "frst",
         "variant": "unfused",
         "size": 1024,
-        "ms": 35.194,
-        "melems_per_s": 29.8
+        "ms": 23.082,
+        "melems_per_s": 45.4
       },
       {
         "algo": "frst",
         "variant": "fused",
         "size": 1024,
-        "ms": 13.857,
-        "melems_per_s": 75.7
+        "ms": 4.472,
+        "melems_per_s": 234.5
       },
       {
         "algo": "rsd",
         "variant": "unfused",
         "size": 1024,
-        "ms": 30.672,
-        "melems_per_s": 34.2
+        "ms": 22.049,
+        "melems_per_s": 47.6
       },
       {
         "algo": "rsd",
         "variant": "fused",
         "size": 1024,
-        "ms": 13.97,
-        "melems_per_s": 75.1
+        "ms": 4.442,
+        "melems_per_s": 236.0
       }
     ]
   },
@@ -180,22 +180,22 @@
     "calls": [
       {
         "name": "radial_center",
-        "us": 0.54,
+        "us": 0.67,
         "note": "single-pass Parthasarathy weighted least squares"
       },
       {
         "name": "circle",
-        "us": 6.88,
-        "note": "iterative: radial center + radius from the gradient profile"
+        "us": 15.21,
+        "note": "radial center + radius from the gradient profile, then a contour fit"
       },
       {
         "name": "ellipse",
-        "us": 74.06,
+        "us": 128.04,
         "note": "iterative edge search + guarded Gauss-Newton"
       },
       {
         "name": "homography",
-        "us": 63.71,
+        "us": 93.35,
         "note": "homography-aware ellipse refine in rectified space"
       }
     ]

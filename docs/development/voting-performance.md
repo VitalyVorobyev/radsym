@@ -17,7 +17,7 @@ they are measured is in [performance.md](performance.md).
 | `rayon` feature | none, output is bit-identical |
 | `unsafe-opt` feature | none, output is bit-identical |
 | fewer radii | fewer scales covered |
-| `rsd_response` instead of `frst_response` | loses the orientation term, about 1.15x faster |
+| `rsd_response` instead of `frst_response` | loses the orientation term, about 5% faster |
 | `*_response_fused` | a different detector, see below |
 
 `rayon` runs the radii in parallel and sums them in a fixed order, so the gain is

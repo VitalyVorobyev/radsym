@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-22
+
+Packaging and documentation only; the library is the same as 0.7.0.
+
+### Fixed
+
+- Python: `pip install radsym` on Python 3.15 or on a platform without a wheel
+  installed version 0.1.0, the only one with a source package. One wheel per platform
+  now covers Python 3.10 and later, and a source package is published too.
+- Docs: RSD is about 5% faster than FRST, not 1.15 or 2 times. The performance page
+  shows current measurements.
+
 ## [0.7.0] - 2026-12-22
 
 `detect_circles` finds separate targets of unknown size: radii 15% apart cover a wide

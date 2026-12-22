@@ -19,6 +19,6 @@ crate-type = ["cdylib"]
 pyo3-build-config = "0.29"
 
 [dependencies]
-pyo3 = { version = "0.29", features = ["extension-module"] }
+pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310"] }
 numpy = "0.29"
 radsym = { path = "../radsym", features = ["image-io", "serde", "rayon"] }

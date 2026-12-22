@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "radsym"
 dynamic = ["version"]
 description = "Python bindings for radsym — radial symmetry detection"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = "MIT OR Apache-2.0"
 dependencies = ["numpy>=1.20"]
 

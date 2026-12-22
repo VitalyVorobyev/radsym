@@ -51,7 +51,7 @@ Per radius, FRST performs three operations per voting pixel (orientation
 increment, magnitude increment, combination via $\alpha$-power), plus
 normalizes $O_n$ globally. RSD performs one magnitude accumulation per voter.
 The Gaussian blur costs the same for both and takes most of the time, so the
-measured gain is about **1.15x**. The larger gain comes from the fused variants,
+measured gain is only about 5%. The larger gain, 4 to 5 times, comes from the fused variants,
 which vote all radii into one accumulator and blur once.
 
 ### Polarity handling
