@@ -93,7 +93,7 @@ Polarity-selective (bright-on-dark, dark-on-bright, or both).
 Source: Barnes, Zelinsky, Fletcher, IEEE T-ITS 2008
 
 Simplified FRST: drops the orientation accumulator, votes magnitude only.
-About 1.15x faster (the blur dominates both) at the cost of weaker
+About 5% faster (the blur dominates both) at the cost of weaker
 discrimination against non-symmetric structures.
 
 ### Parthasarathy radial center

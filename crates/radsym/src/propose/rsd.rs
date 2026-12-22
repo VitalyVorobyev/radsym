@@ -10,7 +10,7 @@
 //! RSD drops the orientation accumulator (`O_n`) and the alpha-exponent
 //! combination step. Each pixel votes only with its gradient magnitude into
 //! a single accumulator, which is then smoothed. This is slightly faster
-//! (about 1.15×; the blur dominates both) at the cost of lower discrimination
+//! (about 5%; the blur dominates both) at the cost of lower discrimination
 //! against non-symmetric features (no orientation consistency check).
 
 use super::frst::{MIN_SMOOTHING_SIGMA, smoothing_gain};
