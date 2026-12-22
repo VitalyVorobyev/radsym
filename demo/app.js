@@ -60,8 +60,8 @@ const DEFAULTS = {
 };
 
 const ALGO_LABEL = { frst: 'FRST', frst_fused: 'FRST · fused', rsd: 'RSD', rsd_fused: 'RSD · fused' };
-const STATUS_LABEL = ['Converged', 'Max iterations', 'Degenerate', 'Out of bounds'];
-const STATUS_COLOR = ['#3ddc84', '#f2a93d', '#ff6b6b', '#8294b0'];
+const STATUS_LABEL = ['Converged', 'Max iterations'];
+const STATUS_COLOR = ['#3ddc84', '#f2a93d'];
 
 // ---------------------------------------------------------------------------
 // State
@@ -558,7 +558,7 @@ function renderLegend() {
 // ---------------------------------------------------------------------------
 
 const TIMING_COLORS = { gradient: '#f2a93d', response: '#5b9dff', proposals: '#33c6e3', detect: '#3ddc84' };
-const TIMING_LABEL = { gradient: 'gradient', response: 'response', proposals: 'proposals', detect: 'score+refine' };
+const TIMING_LABEL = { gradient: 'gradient', response: 'response', proposals: 'proposals', detect: 'refine+score' };
 function renderTimings(t) {
   const max = Math.max(...Object.values(t), 0.01);
   els.timings.innerHTML = '';
@@ -577,10 +577,7 @@ function renderTimings(t) {
 function updateChips() {
   els.chipCount.innerHTML = `<b>${results.detections.length}</b> detection${results.detections.length === 1 ? '' : 's'}`;
   els.chipAlgo.textContent = ALGO_LABEL[els.algorithm.value];
-  const algo = els.algorithm.value;
-  els.resultSub.textContent = algo === 'frst'
-    ? 'FRST proposals (per-proposal scale) → score → refine'
-    : `${ALGO_LABEL[algo]} proposals (at radius hint) → score → refine`;
+  els.resultSub.textContent = `${ALGO_LABEL[els.algorithm.value]} proposals → refine → score`;
 }
 
 function renderInspector(d) {

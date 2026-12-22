@@ -67,11 +67,10 @@ confirm the overlays sit dead-center on the features.
 
 Detections can be colored by **support score**, **ringness**, **angular
 coverage** (a blue→teal→green ramp), or **refinement status** (green =
-converged, amber = max iterations, rose = degenerate, muted = out of bounds).
+converged, amber = max iterations).
 
 ## Notes
 
 - The **algorithm selector drives the whole pipeline**, including the final
-  detection panel (via `detect_circles_detailed_with`). FRST uses per-proposal
-  scale selection; the other proposers score and refine at the radius hint.
+  detection panel (via `detect_circles_detailed_with`).
 - Single-page static app — no JS build step or bundler.
