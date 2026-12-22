@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Type stubs for the Python package.
+
+### Changed
+
+- With the `rayon` feature, `detect_circles` and `detect_ellipses` refine and score
+  proposals in parallel. The output is identical.
+
 ## [0.6.0] - 2026-12-22
 
 `detect_circles` tells targets from noise with its default settings, and refinement
@@ -32,7 +41,6 @@ is about ten times as accurate for ellipses.
   one-call pipeline, in Rust, Python and JavaScript, all with ROI support.
 - `detect_ellipses`, in Rust and Python: the one-call pipeline for circles seen at an
   angle.
-- Type stubs for the Python package.
 - `validate()` on every config. NaN and unbounded counts are errors.
 - `AffineFrstConfig::polarity` and `AffineMap::ellipse`.
 - `Uncertainty` (covariance of the center, sigma of the radius) on refinement

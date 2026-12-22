@@ -471,7 +471,7 @@ pub fn detect_ellipses_with_diagnostics<P: SourcePixel>(
 }
 
 /// A shape the pipeline can detect.
-trait Shape: Copy + From<Circle> {
+trait Shape: Send + Copy + From<Circle> {
     fn center_mut(&mut self) -> &mut PixelCoord;
     /// The circle of the same center and mean radius.
     fn mean_circle(&self) -> Circle;
@@ -495,6 +495,18 @@ impl Shape for Ellipse {
     }
 }
 
+/// Apply `f` to every item, in parallel with the `rayon` feature. The results are
+/// in the order of the items either way.
+fn map_in_order<I: Sync, O: Send>(items: &[I], f: impl Fn(&I) -> O + Sync + Send) -> Vec<O> {
+    #[cfg(feature = "rayon")]
+    {
+        use rayon::prelude::*;
+        items.par_iter().map(f).collect()
+    }
+    #[cfg(not(feature = "rayon"))]
+    items.iter().map(f).collect()
+}
+
 /// The pipeline behind [`detect_circles`] and [`detect_ellipses`], which differ in
 /// how they refine and score a proposal. `config` must be valid.
 ///
@@ -503,8 +515,8 @@ impl Shape for Ellipse {
 fn run_detection<P: SourcePixel, T: Shape>(
     image: &ImageView<'_, P>,
     config: &DetectCirclesConfig,
-    refine: impl Fn(&GradientField, &Circle) -> Result<RefinementResult<T>>,
-    score: impl Fn(&GradientField, &T) -> SupportScoreBreakdown,
+    refine: impl Fn(&GradientField, &Circle) -> Result<RefinementResult<T>> + Sync,
+    score: impl Fn(&GradientField, &T) -> SupportScoreBreakdown + Sync,
 ) -> Result<(Vec<Detection<T>>, DetectionDiagnostics)> {
     // Crop to the region of interest (the full frame when `roi` is None). The
     // returned view is a zero-copy, stride-preserving window, so the gradient
@@ -540,14 +552,17 @@ fn run_detection<P: SourcePixel, T: Shape>(
             .max()
             .map_or(0.0, |&r| r as Scalar + 1.0),
     );
-    for proposal in &mut proposals {
-        proposal.scale_hint = peak_radius(
+    let radii = map_in_order(&proposals, |proposal| {
+        peak_radius(
             &gradient,
             proposal.seed.position,
             radius_range,
             config.polarity,
             config.advanced.scoring.num_angular_samples,
-        );
+        )
+    });
+    for (proposal, radius) in proposals.iter_mut().zip(radii) {
+        proposal.scale_hint = radius;
     }
 
     let mut rejected: Vec<RejectedProposal> = Vec::new();
@@ -559,22 +574,30 @@ fn run_detection<P: SourcePixel, T: Shape>(
         });
     };
 
-    let mut candidates: Vec<(&Proposal, Detection<T>, SupportScoreBreakdown)> = Vec::new();
-    for proposal in &proposals {
+    // `None` stands for a failed refinement; the score is then the proposal's.
+    let evaluated = map_in_order(&proposals, |proposal| -> Result<_> {
         // Use the proposal's own radius when available, else the global hint.
         let radius = proposal.scale_hint.unwrap_or(config.radius_hint);
         let circle = Circle::new(proposal.seed.position, radius);
         let refined = refine(&gradient, &circle)?;
-        if matches!(
-            refined.status,
-            RefinementStatus::Degenerate | RefinementStatus::OutOfBounds
-        ) {
-            let breakdown = score(&gradient, &circle.into());
+        Ok(match refined.status {
+            RefinementStatus::Degenerate | RefinementStatus::OutOfBounds => {
+                (None, score(&gradient, &circle.into()))
+            }
+            _ => {
+                let breakdown = score(&gradient, &refined.hypothesis);
+                (Some(refined), breakdown)
+            }
+        })
+    });
+
+    let mut candidates: Vec<(&Proposal, Detection<T>, SupportScoreBreakdown)> = Vec::new();
+    for (proposal, evaluated) in proposals.iter().zip(evaluated) {
+        let (refined, breakdown) = evaluated?;
+        let Some(refined) = refined else {
             reject(proposal, RejectionReason::RefinementFailed, breakdown);
             continue;
-        }
-
-        let breakdown = score(&gradient, &refined.hypothesis);
+        };
         if breakdown.is_degenerate {
             reject(proposal, RejectionReason::Degenerate, breakdown);
         } else if breakdown.total < config.min_score {

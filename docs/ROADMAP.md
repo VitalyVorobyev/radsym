@@ -7,9 +7,7 @@ test suite.
 
 ## 1. Throughput
 
-1. Parallel, allocation-free scoring and refinement. They take 42 of the 56 ms of
-   the ring-grid row on the performance page.
-2. Reusable-buffer detector for video and line-scan input.
+1. Reusable-buffer detector for video and line-scan input.
 
 ## 2. Reach
 
