@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Python: `pip install radsym` on Python 3.15 or on a platform without a wheel
+  installed version 0.1.0, the only one with a source package. One wheel per platform
+  now covers Python 3.10 and later, and a source package is published too.
+
 ## [0.7.0] - 2026-12-22
 
 `detect_circles` finds separate targets of unknown size: radii 15% apart cover a wide

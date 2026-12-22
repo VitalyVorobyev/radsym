@@ -895,7 +895,8 @@ fn refinement_rows() -> Refinement {
                     )
                     .unwrap()
                 })),
-            note: "iterative: radial center + radius from the gradient profile".to_string(),
+            note: "radial center + radius from the gradient profile, then a contour fit"
+                .to_string(),
         },
         RefineCall {
             name: "ellipse".to_string(),

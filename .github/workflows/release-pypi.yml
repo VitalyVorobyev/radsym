@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  # Changes to the packaging build and test the wheels, without publishing.
+  pull_request:
+    paths:
+      - ".github/workflows/release-pypi.yml"
+      - "crates/radsym-py/Cargo.toml"
+      - "crates/radsym-py/pyproject.toml"
 
 env:
   CARGO_TERM_COLOR: always
@@ -11,12 +17,14 @@ env:
 jobs:
   verify:
     name: Verify
+    if: github.event_name == 'push'
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
 
   verify-version:
     name: Verify tag/version sync
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -62,9 +70,11 @@ jobs:
               )
           PY
 
+  # One wheel per platform: the stable ABI covers Python 3.10 and later.
   build-wheels:
-    name: Build wheels (${{ matrix.os }}, py${{ matrix.python-version }})
+    name: Build wheel (${{ matrix.os }})
     needs: verify-version
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -72,8 +82,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: ubuntu-latest
+            sdist: --sdist
+          - os: windows-latest
+          - os: macos-latest
 
     steps:
       - uses: actions/checkout@v6
@@ -87,72 +100,49 @@ jobs:
       - name: Cache cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
         with:
-          python-version: ${{ matrix.python-version }}
+          command: build
+          args: >-
+            --release
+            -m crates/radsym-py/Cargo.toml
+            --out dist
+            --compatibility pypi
+            ${{ matrix.sdist }}
+          manylinux: auto
 
-      - name: Resolve manylinux Python interpreter
-        if: matrix.os == 'ubuntu-latest'
+      # Test the artifact that gets published, on the oldest and newest Python.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.10"
+      - name: Test the wheel (Python 3.10)
         shell: bash
         run: |
-          set -euo pipefail
-          case "${{ matrix.python-version }}" in
-            "3.10") echo "MANYLINUX_PY=/opt/python/cp310-cp310/bin/python" >> "$GITHUB_ENV" ;;
-            "3.11") echo "MANYLINUX_PY=/opt/python/cp311-cp311/bin/python" >> "$GITHUB_ENV" ;;
-            "3.12") echo "MANYLINUX_PY=/opt/python/cp312-cp312/bin/python" >> "$GITHUB_ENV" ;;
-            "3.13") echo "MANYLINUX_PY=/opt/python/cp313-cp313/bin/python" >> "$GITHUB_ENV" ;;
-            "3.14") echo "MANYLINUX_PY=/opt/python/cp314-cp314/bin/python" >> "$GITHUB_ENV" ;;
-            *)
-              echo "Unsupported python-version: ${{ matrix.python-version }}" >&2
-              exit 1
-              ;;
-          esac
-
-      - name: Build wheels (Linux manylinux)
-        if: matrix.os == 'ubuntu-latest'
-        uses: PyO3/maturin-action@v1
+          python -m pip install numpy pytest rich
+          python -m pip install --no-index --no-deps dist/*.whl
+          python -m pytest crates/radsym-py/tests
+      - uses: actions/setup-python@v6
         with:
-          command: build
-          args: >-
-            --release
-            -m crates/radsym-py/Cargo.toml
-            --out dist
-            --compatibility pypi
-            -i ${{ env.MANYLINUX_PY }}
-          manylinux: auto
-
-      - name: Build wheels (macOS/Windows)
-        if: matrix.os != 'ubuntu-latest'
-        uses: PyO3/maturin-action@v1
-        with:
-          command: build
-          args: >-
-            --release
-            -m crates/radsym-py/Cargo.toml
-            --out dist
-            --compatibility pypi
-            -i python
-          manylinux: auto
-
-      # Test the artifact that gets published, not a separate build.
-      - name: Test the wheel
+          python-version: "3.15"
+      - name: Test the wheel (Python 3.15)
         shell: bash
         run: |
           python -m pip install numpy pytest rich
           python -m pip install --no-index --no-deps dist/*.whl
           python -m pytest crates/radsym-py/tests
 
-      - name: Upload wheels
+      - name: Upload packages
         uses: actions/upload-artifact@v7
         with:
           compression-level: 0
-          name: dist-${{ matrix.os }}-py${{ matrix.python-version }}
+          name: dist-${{ matrix.os }}
           path: dist/*
 
   publish:
     name: Publish to PyPI
     needs: [verify, build-wheels]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: pypi
