@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-22
+
+Radial-center bug fix. **Refined centres change numerically** in
+`radial_center_refine`, `radial_center_refine_from_gradient` and everything
+built on them (`refine_circle`, `refine_ellipse`, `refine_ellipse_homography`,
+`detect_circles`, and the Python and WASM bindings). No API changes.
+
+### Fixed
+
+- **Radial-center refinement fitted the wrong lines.** Both variants minimised
+  the distance to the line through each pixel *perpendicular* to its gradient
+  (the tangent line) instead of the line *along* it (Parthasarathy 2012). A
+  complete, symmetric contour hid much of the error; a patch that saw only part
+  of one did not. Worst centre error on anti-aliased 8-bit scenes, seeds 1–3 px
+  off, Roberts / Sobel:
+
+  | Scene | 0.5.0 | 0.5.1 |
+  |---|---:|---:|
+  | disc, radius 8 | 0.569 / 0.217 px | 0.004 / 0.002 px |
+  | ring, radii 6–10 | 0.578 / 0.220 px | 0.007 / 0.003 px |
+  | Gaussian blob, sigma 4 | 0.132 / 0.217 px | 0.003 / 0.002 px |
+  | disc, radius 16, patch radius 14 | 19.5 / 20.3 px | 0.177 / 0.087 px |
+
+  On `testdata/ringgrid.png` (71 markers, default `detect_circles` refinement,
+  against the marker centres of the `ringgrid` 0.20 detector) the median error
+  drops from 7.69 px to 1.12 px. That is still above the 0.53 px of the
+  unrefined proposals: the default patch radius (12 px) does not reach these
+  markers' 22 px outer edge. With `patch_radius = 24` it is 0.60 px; much larger
+  patches take in neighbouring markers and get worse.
+- **Straight edges are now `Degenerate`.** The singularity test was an absolute
+  `det < 1e-12`, which near-parallel gradient lines passed. It is now
+  `det <= 0.03 · trace²`, independent of contrast and bit depth. A patch holding
+  only one short arc is rejected too.
+- **The `radial_center_refine_from_gradient` patch is `(2r+1)²`, as
+  documented.** It skipped the last row and column.
+
 ## [0.5.0] - 2026-12-12
 
 Proposal-voting performance release: several radius bands over one gradient
@@ -570,7 +606,8 @@ Breaking for the `radsym` crate and both binding packages.
 - Zero unsafe code; zero clippy warnings; 138 unit and integration tests.
 - mdBook documentation with full mathematical derivations.
 
-[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/VitalyVorobyev/radsym/compare/v0.4.2...v0.4.3

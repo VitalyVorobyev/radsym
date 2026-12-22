@@ -262,6 +262,20 @@ Literature: Ni, Singh, Bahlmann, CVPR 2012
 
 ---
 
+## Open accuracy issues
+
+- [ ] FRST scale map favours small radii. `frst_single_into` normalises each radius by its own
+  maximum and then blurs with sigma = 0.5 n, so the correct radius, whose votes meet in one pixel, is
+  flattened most. A synthetic disc of radius 22 gets radius 20 for the range 20..=25 and 15 for
+  15..=30, and `detect_circles` reports those radii. The paper normalises by a constant k_n. **Done
+  when:** the disc's radius is recovered within 1 px in both ranges.
+- [ ] Annular support for the radial-center fit in `refine_circle`. The square patch takes in inner
+  structure and neighbouring markers: on `testdata/ringgrid.png` the refined centres (1.12 px median)
+  are worse than the proposals (0.53 px), while a fit limited to radii 19 to 25 px gives 0.29 px.
+  **Done when:** default refinement beats the proposals on that image.
+
+---
+
 ## Algorithm inventory
 
 | Algorithm | Module | Source | Fidelity | Status |

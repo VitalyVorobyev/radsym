@@ -12,8 +12,8 @@ partial occlusion.
 The radial center method, introduced by Parthasarathy (2012), exploits the
 fact that gradient vectors of a radially symmetric pattern all point toward
 (or away from) the center. The center is the point that minimizes the
-weighted sum of squared distances to the lines defined by all gradient
-vectors in a local patch.
+weighted sum of squared distances to the lines that run along the gradient
+through each pixel of a local patch.
 
 ### Gradient lines
 
@@ -23,11 +23,15 @@ $m_i = \|\mathbf{g}_i\|$. The unit gradient direction is
 
 $$\hat{\mathbf{n}}_i = \frac{1}{m_i}\begin{pmatrix} g_x^{(i)} \\ g_y^{(i)} \end{pmatrix}.$$
 
-This direction defines a line through $p_i$. A candidate center
-$\mathbf{c} = (c_x, c_y)$ has signed distance to this line equal to
+The line used by the fit runs through $p_i$ **along** this direction: for a
+radially symmetric pattern it passes through the center. Its unit normal is
+perpendicular to the gradient,
 
-$$d_i(\mathbf{c}) = \hat{\mathbf{n}}_i \cdot (\mathbf{c} - p_i)
-  = \hat{n}_x^{(i)}(c_x - x_i) + \hat{n}_y^{(i)}(c_y - y_i).$$
+$$\hat{\mathbf{m}}_i = \frac{1}{m_i}\begin{pmatrix} -g_y^{(i)} \\ g_x^{(i)} \end{pmatrix},$$
+
+so a candidate center $\mathbf{c}$ has signed distance to the line equal to
+
+$$d_i(\mathbf{c}) = \hat{\mathbf{m}}_i \cdot (\mathbf{c} - p_i).$$
 
 ### Weighted least squares
 
@@ -35,36 +39,22 @@ The center is found by minimizing
 
 $$E(\mathbf{c}) = \sum_i w_i \bigl[ d_i(\mathbf{c}) \bigr]^2$$
 
-with weights $w_i = m_i^2$ (gradient magnitude squared). Weighting by $m_i^2$
-down-weights pixels with weak gradients, which carry little directional
-information and would otherwise bias the estimate.
+with weights $w_i = m_i^2$ (gradient magnitude squared), which down-weights
+pixels whose direction is poorly defined. The paper additionally divides each
+weight by the distance from $p_i$ to the gradient-magnitude centroid; radsym
+omits that term.
 
-Expanding the objective and setting $\partial E / \partial \mathbf{c} = 0$
-yields the $2 \times 2$ normal equations
+Setting $\partial E / \partial \mathbf{c} = 0$ yields the $2 \times 2$ normal
+equations
 
-$$\mathbf{H}\,\mathbf{c} = \mathbf{b}$$
-
-where
-
-$$H = \sum_i w_i
-  \begin{pmatrix}
-    \hat{n}_x^2 & \hat{n}_x \hat{n}_y \\
-    \hat{n}_x \hat{n}_y & \hat{n}_y^2
-  \end{pmatrix}, \qquad
-b = \sum_i w_i
-  \begin{pmatrix}
-    \hat{n}_x^2\, x_i + \hat{n}_x \hat{n}_y\, y_i \\
-    \hat{n}_x \hat{n}_y\, x_i + \hat{n}_y^2\, y_i
-  \end{pmatrix}.$$
-
-Note that $\mathbf{H}$ is the weighted sum of the outer products
-$\hat{\mathbf{n}}_i \hat{\mathbf{n}}_i^T$, and $\mathbf{b} = \sum_i w_i
-(\hat{\mathbf{n}}_i \hat{\mathbf{n}}_i^T) p_i$, so the normal equations
-can also be written compactly as
-
-$$\biggl(\sum_i w_i\, \hat{\mathbf{n}}_i \hat{\mathbf{n}}_i^T\biggr)
+$$\biggl(\sum_i w_i\, \hat{\mathbf{m}}_i \hat{\mathbf{m}}_i^T\biggr)
   \mathbf{c}
-  = \sum_i w_i\, (\hat{\mathbf{n}}_i \hat{\mathbf{n}}_i^T)\, p_i.$$
+  = \sum_i w_i\, (\hat{\mathbf{m}}_i \hat{\mathbf{m}}_i^T)\, p_i,
+  \qquad \text{written } \mathbf{H}\,\mathbf{c} = \mathbf{b}.$$
+
+Because $w_i = m_i^2$ cancels the normalisation,
+$w_i \hat{\mathbf{m}}_i \hat{\mathbf{m}}_i^T$ has the entries
+$g_y^2$, $-g_x g_y$ and $g_x^2$, computed without square roots or divisions.
 
 ### Closed-form solution
 
@@ -87,7 +77,8 @@ followed by one $2 \times 2$ linear solve.
 | **Production** | Precomputed Sobel | integer pixel | `radial_center_refine_from_gradient` |
 
 The **reference** variant computes Roberts-cross gradients on the half-pixel
-grid, matching the original paper exactly:
+grid, as the paper does (the paper then smooths them with a 3x3 box filter;
+radsym does not):
 
 $$g_x(i\!+\!\tfrac{1}{2},\, j\!+\!\tfrac{1}{2})
   = \tfrac{1}{2}\bigl[I(i\!+\!1,j) - I(i,j) + I(i\!+\!1,j\!+\!1) - I(i,j\!+\!1)\bigr],$$
@@ -101,10 +92,11 @@ available from proposal generation.
 
 ## Implementation notes
 
-- **Degenerate detection**: if $|\det(\mathbf{H})| < 10^{-12}$, the system
-  is nearly singular (e.g., uniform patch or all gradients aligned). The
-  function returns `RefinementStatus::Degenerate` and falls back to the
-  original seed.
+- **Degenerate detection**: if
+  $\det(\mathbf{H}) \le 0.03\,(\operatorname{tr}\mathbf{H})^2$, the patch has no
+  gradient or its lines are near parallel (e.g. a straight edge). The function
+  returns `RefinementStatus::Degenerate` and the original seed. The ratio does
+  not depend on contrast or bit depth.
 - **Gradient threshold**: pixels with $m_i$ below
   `RadialCenterConfig::gradient_threshold` (default $10^{-4}$) are excluded
   from the summation.

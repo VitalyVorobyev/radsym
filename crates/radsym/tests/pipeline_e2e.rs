@@ -75,8 +75,8 @@ fn detect_bright_circles() {
         }
     }
     assert!(
-        best_err < 3.0,
-        "closest detection should be within 3px of true center ({cx}, {cy}), got {best_err}"
+        best_err < 0.1,
+        "closest detection should be within 0.1px of true center ({cx}, {cy}), got {best_err}"
     );
 }
 
@@ -120,7 +120,7 @@ fn detect_dark_circles() {
         }
     }
     assert!(
-        best_err < 3.0,
-        "closest detection should be within 3px of true center ({cx}, {cy}), got {best_err}"
+        best_err < 0.1,
+        "closest detection should be within 0.1px of true center ({cx}, {cy}), got {best_err}"
     );
 }
