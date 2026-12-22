@@ -14,8 +14,7 @@ use convert::{colormap_from_str, polarity_from_str};
 use error::to_pyerr;
 use types::*;
 
-const DTYPE_ERR: &str =
-    "image must be a 2-D C-contiguous numpy array of dtype uint8, uint16, or float32";
+const DTYPE_ERR: &str = "image must be a 2-D numpy array of dtype uint8, uint16, or float32";
 
 /// Compute a gradient from a numpy array of dtype uint8/uint16/float32,
 /// releasing the GIL during the compute.
@@ -89,7 +88,7 @@ fn detect_circles_from_any(
 ///     GradientField: opaque gradient object used by all downstream functions.
 ///
 /// Raises:
-///     ValueError: if the image is empty, not 2-D C-contiguous, or an
+///     ValueError: if the image is empty, not 2-D, or an
 ///         unsupported dtype.
 #[pyfunction]
 #[pyo3(name = "sobel_gradient")]
@@ -125,10 +124,15 @@ fn scharr_gradient_py(py: Python<'_>, image: &Bound<'_, PyAny>) -> PyResult<PyGr
 ///     PyramidLevelImage: working image plus remap helpers back to image space.
 #[pyfunction]
 #[pyo3(name = "pyramid_level_image")]
-fn pyramid_level_image_py(image: PyReadonlyArray2<u8>, level: u8) -> PyResult<PyPyramidLevelImage> {
+fn pyramid_level_image_py(
+    py: Python<'_>,
+    image: PyReadonlyArray2<u8>,
+    level: u8,
+) -> PyResult<PyPyramidLevelImage> {
     let owned = numpy_to_owned_u8(&image)?;
-    let level_image =
-        radsym::core::pyramid::pyramid_level_owned(&owned.view(), level).map_err(to_pyerr)?;
+    let level_image = py
+        .detach(|| radsym::core::pyramid::pyramid_level_owned(&owned.view(), level))
+        .map_err(to_pyerr)?;
     Ok(PyPyramidLevelImage { inner: level_image })
 }
 
@@ -151,11 +155,15 @@ fn pyramid_level_image_py(image: PyReadonlyArray2<u8>, level: u8) -> PyResult<Py
 #[pyfunction]
 #[pyo3(name = "frst_response", signature = (gradient, config=None))]
 fn frst_response_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     config: Option<&PyFrstConfig>,
 ) -> PyResult<PyResponseMap> {
+    let gradient = &gradient.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let response = radsym::frst_response(&gradient.inner, &cfg).map_err(to_pyerr)?;
+    let response = py
+        .detach(|| radsym::frst_response(gradient, &cfg))
+        .map_err(to_pyerr)?;
     Ok(PyResponseMap { inner: response })
 }
 
@@ -166,11 +174,15 @@ fn frst_response_py(
 #[pyfunction]
 #[pyo3(name = "frst_response_fused", signature = (gradient, config=None))]
 fn frst_response_fused_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     config: Option<&PyFrstConfig>,
 ) -> PyResult<PyResponseMap> {
+    let gradient = &gradient.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let response = radsym::frst_response_fused(&gradient.inner, &cfg).map_err(to_pyerr)?;
+    let response = py
+        .detach(|| radsym::frst_response_fused(gradient, &cfg))
+        .map_err(to_pyerr)?;
     Ok(PyResponseMap { inner: response })
 }
 
@@ -178,15 +190,18 @@ fn frst_response_fused_py(
 #[pyfunction]
 #[pyo3(name = "frst_response_homography", signature = (gradient, homography, grid, config=None))]
 fn frst_response_homography_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     homography: &PyHomography,
     grid: &PyRectifiedGrid,
     config: Option<&PyFrstConfig>,
 ) -> PyResult<PyRectifiedResponseMap> {
+    let gradient = &gradient.inner;
+    let homography = &homography.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let response =
-        radsym::frst_response_homography(&gradient.inner, &homography.inner, grid.inner, &cfg)
-            .map_err(to_pyerr)?;
+    let response = py
+        .detach(|| radsym::frst_response_homography(gradient, homography, grid.inner, &cfg))
+        .map_err(to_pyerr)?;
     Ok(PyRectifiedResponseMap { inner: response })
 }
 
@@ -201,11 +216,15 @@ fn frst_response_homography_py(
 #[pyfunction]
 #[pyo3(name = "rsd_response", signature = (gradient, config=None))]
 fn rsd_response_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     config: Option<&PyRsdConfig>,
 ) -> PyResult<PyResponseMap> {
+    let gradient = &gradient.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let response = radsym::rsd_response(&gradient.inner, &cfg).map_err(to_pyerr)?;
+    let response = py
+        .detach(|| radsym::rsd_response(gradient, &cfg))
+        .map_err(to_pyerr)?;
     Ok(PyResponseMap { inner: response })
 }
 
@@ -216,11 +235,15 @@ fn rsd_response_py(
 #[pyfunction]
 #[pyo3(name = "rsd_response_fused", signature = (gradient, config=None))]
 fn rsd_response_fused_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     config: Option<&PyRsdConfig>,
 ) -> PyResult<PyResponseMap> {
+    let gradient = &gradient.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let response = radsym::rsd_response_fused(&gradient.inner, &cfg).map_err(to_pyerr)?;
+    let response = py
+        .detach(|| radsym::rsd_response_fused(gradient, &cfg))
+        .map_err(to_pyerr)?;
     Ok(PyResponseMap { inner: response })
 }
 
@@ -236,13 +259,15 @@ fn rsd_response_fused_py(
 #[pyfunction]
 #[pyo3(name = "extract_proposals", signature = (response, nms_config=None, polarity="both"))]
 fn extract_proposals_py(
+    py: Python<'_>,
     response: &PyResponseMap,
     nms_config: Option<&PyNmsConfig>,
     polarity: &str,
 ) -> PyResult<Vec<PyProposal>> {
+    let response = &response.inner;
     let nms = nms_config.map(|c| c.inner.clone()).unwrap_or_default();
     let pol = polarity_from_str(polarity)?;
-    let proposals = extract_proposals(&response.inner, &nms, pol);
+    let proposals = py.detach(|| extract_proposals(response, &nms, pol));
     Ok(proposals
         .into_iter()
         .map(|p| PyProposal { inner: p })
@@ -253,15 +278,18 @@ fn extract_proposals_py(
 #[pyfunction]
 #[pyo3(name = "extract_rectified_proposals", signature = (response, homography, nms_config=None, polarity="both"))]
 fn extract_rectified_proposals_py(
+    py: Python<'_>,
     response: &PyRectifiedResponseMap,
     homography: &PyHomography,
     nms_config: Option<&PyNmsConfig>,
     polarity: &str,
 ) -> PyResult<Vec<PyHomographyProposal>> {
+    let response = &response.inner;
+    let homography = &homography.inner;
     let nms = nms_config.map(|c| c.inner.clone()).unwrap_or_default();
     let pol = polarity_from_str(polarity)?;
     let proposals =
-        radsym::extract_rectified_proposals(&response.inner, &homography.inner, &nms, pol);
+        py.detach(|| radsym::extract_rectified_proposals(response, homography, &nms, pol));
     Ok(proposals
         .into_iter()
         .map(|proposal| PyHomographyProposal { inner: proposal })
@@ -272,22 +300,22 @@ fn extract_rectified_proposals_py(
 #[pyfunction]
 #[pyo3(name = "rerank_proposals_homography", signature = (gradient, proposals, homography, config=None))]
 fn rerank_proposals_homography_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     proposals: Vec<PyRef<'_, PyProposal>>,
     homography: &PyHomography,
     config: Option<&PyHomographyRerankConfig>,
 ) -> PyResult<Vec<PyRerankedProposal>> {
+    let gradient = &gradient.inner;
+    let homography = &homography.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
     let rust_proposals = proposals
         .into_iter()
         .map(|proposal| proposal.inner.clone())
         .collect::<Vec<_>>();
-    let reranked = radsym::rerank_proposals_homography(
-        &gradient.inner,
-        &rust_proposals,
-        &homography.inner,
-        &cfg,
-    );
+    let reranked = py.detach(|| {
+        radsym::rerank_proposals_homography(gradient, &rust_proposals, homography, &cfg)
+    });
     Ok(reranked
         .into_iter()
         .map(|proposal| PyRerankedProposal { inner: proposal })
@@ -310,13 +338,16 @@ fn rerank_proposals_homography_py(
 #[pyfunction]
 #[pyo3(name = "score_circle_support", signature = (gradient, circle, config=None))]
 fn score_circle_support_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     circle: &PyCircle,
     config: Option<&PyScoringConfig>,
 ) -> PySupportScore {
+    let gradient = &gradient.inner;
+    let circle = &circle.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
     let score =
-        radsym::support::score::score_circle_support_detailed(&gradient.inner, &circle.inner, &cfg);
+        py.detach(|| radsym::support::score::score_circle_support_detailed(gradient, circle, &cfg));
     PySupportScore { inner: score }
 }
 
@@ -332,16 +363,16 @@ fn score_circle_support_py(
 #[pyfunction]
 #[pyo3(name = "score_ellipse_support", signature = (gradient, ellipse, config=None))]
 fn score_ellipse_support_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     ellipse: &PyEllipse,
     config: Option<&PyScoringConfig>,
 ) -> PySupportScore {
+    let gradient = &gradient.inner;
+    let ellipse = &ellipse.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let score = radsym::support::score::score_ellipse_support_detailed(
-        &gradient.inner,
-        &ellipse.inner,
-        &cfg,
-    );
+    let score = py
+        .detach(|| radsym::support::score::score_ellipse_support_detailed(gradient, ellipse, &cfg));
     PySupportScore { inner: score }
 }
 
@@ -349,18 +380,19 @@ fn score_ellipse_support_py(
 #[pyfunction]
 #[pyo3(name = "score_rectified_circle_support", signature = (gradient, circle, homography, config=None))]
 fn score_rectified_circle_support_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     circle: &PyCircle,
     homography: &PyHomography,
     config: Option<&PyScoringConfig>,
 ) -> PySupportScore {
+    let gradient = &gradient.inner;
+    let homography = &homography.inner;
+    let circle = &circle.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let score = radsym::score_rectified_circle_support_detailed(
-        &gradient.inner,
-        &circle.inner,
-        &homography.inner,
-        &cfg,
-    );
+    let score = py.detach(|| {
+        radsym::score_rectified_circle_support_detailed(gradient, circle, homography, &cfg)
+    });
     PySupportScore { inner: score }
 }
 
@@ -383,12 +415,17 @@ fn score_rectified_circle_support_py(
 #[pyfunction]
 #[pyo3(name = "refine_circle", signature = (gradient, circle, config=None))]
 fn refine_circle_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     circle: &PyCircle,
     config: Option<&PyCircleRefineConfig>,
 ) -> PyResult<PyCircleRefinementResult> {
+    let gradient = &gradient.inner;
+    let circle = &circle.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let result = radsym::refine_circle(&gradient.inner, &circle.inner, &cfg).map_err(to_pyerr)?;
+    let result = py
+        .detach(|| radsym::refine_circle(gradient, circle, &cfg))
+        .map_err(to_pyerr)?;
     Ok(PyCircleRefinementResult {
         circle: result.hypothesis,
         status: result.status,
@@ -409,12 +446,17 @@ fn refine_circle_py(
 #[pyfunction]
 #[pyo3(name = "refine_ellipse", signature = (gradient, ellipse, config=None))]
 fn refine_ellipse_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     ellipse: &PyEllipse,
     config: Option<&PyEllipseRefineConfig>,
 ) -> PyResult<PyEllipseRefinementResult> {
+    let gradient = &gradient.inner;
+    let ellipse = &ellipse.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let result = radsym::refine_ellipse(&gradient.inner, &ellipse.inner, &cfg).map_err(to_pyerr)?;
+    let result = py
+        .detach(|| radsym::refine_ellipse(gradient, ellipse, &cfg))
+        .map_err(to_pyerr)?;
     Ok(PyEllipseRefinementResult {
         ellipse: result.hypothesis,
         status: result.status,
@@ -427,15 +469,19 @@ fn refine_ellipse_py(
 #[pyfunction]
 #[pyo3(name = "refine_ellipse_homography", signature = (gradient, ellipse, homography, config=None))]
 fn refine_ellipse_homography_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     ellipse: &PyEllipse,
     homography: &PyHomography,
     config: Option<&PyHomographyEllipseRefineConfig>,
 ) -> PyResult<PyHomographyRefinementResult> {
+    let gradient = &gradient.inner;
+    let homography = &homography.inner;
+    let ellipse = &ellipse.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let result =
-        radsym::refine_ellipse_homography(&gradient.inner, &ellipse.inner, &homography.inner, &cfg)
-            .map_err(to_pyerr)?;
+    let result = py
+        .detach(|| radsym::refine_ellipse_homography(gradient, ellipse, homography, &cfg))
+        .map_err(to_pyerr)?;
     Ok(PyHomographyRefinementResult { inner: result })
 }
 
@@ -468,13 +514,16 @@ fn rectified_circle_to_image_ellipse_py(
 #[pyfunction]
 #[pyo3(name = "radial_center_refine", signature = (gradient, seed, config=None))]
 fn radial_center_refine_py(
+    py: Python<'_>,
     gradient: &PyGradientField,
     seed: (f32, f32),
     config: Option<&PyRadialCenterConfig>,
 ) -> PyResult<PyPointRefinementResult> {
+    let gradient = &gradient.inner;
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
     let coord = radsym::PixelCoord::new(seed.0, seed.1);
-    let result = radsym::radial_center_refine_from_gradient(&gradient.inner, coord, &cfg)
+    let result = py
+        .detach(|| radsym::radial_center_refine_from_gradient(gradient, coord, &cfg))
         .map_err(to_pyerr)?;
     Ok(PyPointRefinementResult {
         point: (result.hypothesis.x, result.hypothesis.y),
@@ -505,7 +554,7 @@ fn radial_center_refine_py(
 ///     list[Detection]: Detections sorted by descending support score.
 ///
 /// Raises:
-///     ValueError: if the image is empty, not 2-D C-contiguous, an unsupported
+///     ValueError: if the image is empty, not 2-D, an unsupported
 ///         dtype, or the config is invalid.
 #[pyfunction]
 #[pyo3(name = "detect_circles", signature = (image, config=None))]

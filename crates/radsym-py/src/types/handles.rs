@@ -267,15 +267,17 @@ impl PyDiagnosticImage {
 // Numpy -> ImageView helper
 // ---------------------------------------------------------------------------
 
-/// Convert a 2D numpy array (H x W) of any supported element type to an
-/// `OwnedImage`. The copy lets the caller release the GIL during compute.
+/// Convert a 2D numpy array (H x W) of any supported element type and memory
+/// layout to an `OwnedImage`. The copy lets the caller release the GIL during compute.
 pub fn numpy_to_owned<T: numpy::Element + Copy>(
     array: &PyReadonlyArray2<T>,
 ) -> PyResult<radsym::OwnedImage<T>> {
     let shape = array.shape();
     let h = shape[0];
     let w = shape[1];
-    let data: Vec<T> = array.as_slice()?.to_vec();
+    // `as_slice` also accepts Fortran-contiguous arrays, in column order; the
+    // array iterator is row-major for every memory layout.
+    let data: Vec<T> = array.as_array().iter().copied().collect();
     radsym::OwnedImage::from_vec(data, w, h).map_err(to_pyerr)
 }
 

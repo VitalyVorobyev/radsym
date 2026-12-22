@@ -91,15 +91,15 @@ All `DetectCirclesConfig` fields are exposed as flat setters:
 
 | Method | Default | Description |
 |--------|---------|-------------|
-| `set_radii(Uint32Array)` | `[5..15]` | Radii to test (pixels) |
+| `set_radii(Uint32Array)` | `[3, 5, 7, 9, 11]` | Radii to test (pixels) |
 | `set_alpha(f32)` | `2.0` | Radial strictness exponent |
 | `set_gradient_threshold(f32)` | `0.0` | Min gradient magnitude for voting |
 | `set_smoothing_factor(f32)` | `0.5` | Gaussian smoothing sigma factor |
 | `set_nms_radius(usize)` | `5` | NMS suppression radius |
 | `set_nms_threshold(f32)` | `0.0` | NMS minimum response |
-| `set_max_detections(usize)` | `50` | Max detection budget |
-| `set_num_angular_samples(usize)` | `36` | Angular samples in annulus |
-| `set_num_radial_samples(usize)` | `3` | Radial samples in annulus |
+| `set_max_detections(usize)` | `1000` | Max detection budget |
+| `set_num_angular_samples(usize)` | `64` | Angular samples in annulus |
+| `set_num_radial_samples(usize)` | `9` | Radial samples in annulus |
 | `set_annulus_margin(f32)` | `0.3` | Annulus width fraction |
 | `set_min_samples(usize)` | `8` | Min gradient samples |
 | `set_weight_ringness(f32)` | `0.6` | Ringness weight in score |
