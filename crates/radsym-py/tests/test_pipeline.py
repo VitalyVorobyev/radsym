@@ -164,9 +164,9 @@ def test_radial_center_refine():
     assert isinstance(result, radsym.PointRefinementResult)
 
     rx, ry = result.hypothesis
-    # Should refine toward (32, 32)
-    assert abs(rx - 32.0) < 3.0
-    assert abs(ry - 32.0) < 3.0
+    # Should refine onto (32, 32)
+    assert abs(rx - 32.0) < 0.1
+    assert abs(ry - 32.0) < 0.1
 
 
 def test_ellipse_refine():

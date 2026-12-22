@@ -150,7 +150,7 @@ impl Default for CircleRefineConfig {
 /// let result = refine_circle(&grad, &circle, &CircleRefineConfig::default()).unwrap();
 /// let dx = result.hypothesis.center.x - 32.0;
 /// let dy = result.hypothesis.center.y - 32.0;
-/// assert!((dx * dx + dy * dy).sqrt() < 3.0, "refined center should be near (32, 32)");
+/// assert!((dx * dx + dy * dy).sqrt() < 0.1, "refined center should be near (32, 32)");
 /// ```
 pub fn refine_circle(
     gradient: &GradientField,
@@ -308,13 +308,13 @@ mod tests {
         let c = &result.hypothesis;
         let center_err = ((c.center.x - true_cx).powi(2) + (c.center.y - true_cy).powi(2)).sqrt();
         assert!(
-            center_err < 3.0,
+            center_err < 0.1,
             "center error {center_err} too large, refined=({}, {})",
             c.center.x,
             c.center.y
         );
         assert!(
-            (c.radius - true_r).abs() < 3.0,
+            (c.radius - true_r).abs() < 0.5,
             "radius error {} too large, refined={}",
             (c.radius - true_r).abs(),
             c.radius
