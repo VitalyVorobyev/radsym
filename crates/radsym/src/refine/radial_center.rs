@@ -123,6 +123,7 @@ impl LineFit {
                 status: RefinementStatus::Degenerate,
                 residual: 0.0,
                 iterations: 0,
+                uncertainty: None,
             };
         }
 
@@ -142,6 +143,7 @@ impl LineFit {
             status,
             residual: shift,
             iterations: 1,
+            uncertainty: None,
         }
     }
 }
@@ -174,6 +176,7 @@ pub fn radial_center_refine(
             status: RefinementStatus::OutOfBounds,
             residual: 0.0,
             iterations: 0,
+            uncertainty: None,
         });
     }
 
@@ -273,6 +276,7 @@ pub fn radial_center_refine_from_gradient(
             status: RefinementStatus::OutOfBounds,
             residual: 0.0,
             iterations: 0,
+            uncertainty: None,
         });
     }
 

@@ -13,7 +13,7 @@ finding circles and ellipses in images.
 ## Why radsym?
 
 - **Fast** — cache-blocked voting, optionally parallel, with single-pass fused variants
-- **Accurate** — subpixel centers and radii, tested against ground truth
+- **Accurate** — [about 0.01 px](book/src/algorithms/contour-fit.md) on clean synthetic edges, with an uncertainty for each result
 - **Composable** — use any stage independently: propose, refine, score
 - **Minimal deps** — `nalgebra`, `thiserror` and the small `box-image-pyramid`; no OpenCV
 - **Deterministic** — same input always produces the same output

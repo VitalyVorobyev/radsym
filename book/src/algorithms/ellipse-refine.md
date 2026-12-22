@@ -91,6 +91,11 @@ and $\theta = 0$), the refiner executes up to `max_iterations` rounds:
    changes between successive iterations fall below `convergence_tol` (default
    0.1 pixels).
 
+### Final fit
+
+The edge points above lie on the sampling grid, so the loop is accurate to about
+0.1 px only. A [contour fit](contour-fit.md) of all five parameters follows.
+
 ### Initial edge search
 
 Before entering the iterative loop, a radial search from
@@ -130,14 +135,6 @@ pub struct EllipseRefineAdvanced {
 | `advanced.normal_search_half_width` | Wider search window, tolerates larger initial error |
 | `max_axis_ratio` | Permits more eccentric ellipses |
 | `max_center_shift_fraction` | Allows larger center correction from the seed |
-
-## Accuracy
-
-Edge points are taken at the sampling step (1 px radially, 0.75 px along the
-normal) without subpixel interpolation. On anti-aliased discs of radius 8 to
-26 px with noise up to 12 gray levels, the median error is about 0.1 px for the
-center and 0.2 px for the axes. If the
-target is a circle, `refine_circle` is more accurate.
 
 ## Reference
 

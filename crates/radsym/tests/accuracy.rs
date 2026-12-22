@@ -16,7 +16,7 @@ use radsym::{
 #[path = "support/scene.rs"]
 mod scene;
 
-use scene::{BACKGROUND, Noise, Scene};
+use scene::{Noise, Scene};
 
 const PROPOSERS: [Proposer; 4] = [
     Proposer::Frst,
@@ -425,6 +425,60 @@ fn occlusion_and_neighbours_do_not_bias_the_circle() {
             center < tolerance && axes < tolerance,
             "{name}: {center} {axes} {:?}",
             res.status
+        );
+    }
+}
+
+/// The reported uncertainty matches the actual errors: squared errors divided by
+/// their predicted variance average to about 1.
+#[test]
+fn uncertainty_predicts_the_error() {
+    let size = 100;
+    for (noise, r) in [(5.0f32, 8.0f32), (5.0, 12.0), (15.0, 25.0)] {
+        let mut sums = [0.0f32; 4];
+        let trials = 150;
+        for seed in 0..trials {
+            let mut rng = Noise::new(seed + 1);
+            (0..16).for_each(|_| {
+                rng.uniform();
+            });
+            let at = PixelCoord::new(49.5 + rng.uniform(), 49.5 + rng.uniform());
+            let data = Scene::new(size, size)
+                .disc(at.x, at.y, r, 160.0)
+                .blur(0.7)
+                .render(noise, seed + 1);
+            let grad = sobel_gradient(&ImageView::from_slice(&data, size, size).unwrap()).unwrap();
+            let seed = Circle::new(PixelCoord::new(at.x + 0.5, at.y), r);
+            let circle = refine_circle(&grad, &seed, &CircleRefineConfig::default()).unwrap();
+            let ellipse =
+                refine_ellipse(&grad, &seed.into(), &EllipseRefineConfig::default()).unwrap();
+            for (k, (c, radius, u)) in [
+                (
+                    circle.hypothesis.center,
+                    circle.hypothesis.radius,
+                    circle.uncertainty,
+                ),
+                (
+                    ellipse.hypothesis.center,
+                    ellipse.hypothesis.mean_radius(),
+                    ellipse.uncertainty,
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let u = u.unwrap();
+                let d = c - at;
+                let inverse = u.center_covariance.try_inverse().unwrap();
+                sums[2 * k] += (d.transpose() * inverse * d)[0] / 2.0;
+                sums[2 * k + 1] += ((radius - r) / u.radius_sigma).powi(2);
+            }
+        }
+        let ratios = sums.map(|s| s / trials as f32);
+        println!("noise {noise}, radius {r}: {ratios:.2?}");
+        assert!(
+            ratios.iter().all(|r| (0.65..1.6).contains(r)),
+            "noise {noise}, radius {r}: {ratios:?}"
         );
     }
 }

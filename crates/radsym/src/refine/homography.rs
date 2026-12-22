@@ -23,7 +23,7 @@ use super::edge_profiles::{
     select_best_consistent_candidates,
 };
 use super::radial_center::{RadialCenterConfig, radial_center_refine_from_gradient};
-use super::result::RefinementStatus;
+use super::result::{RefinementStatus, Uncertainty};
 
 const RADIAL_SAMPLE_STEP: Scalar = 1.0;
 const NORMAL_SAMPLE_STEP: Scalar = 0.75;
@@ -166,6 +166,10 @@ pub struct HomographyRefinementResult {
     pub rectified_residual: Scalar,
     /// Rectified inlier sector coverage.
     pub inlier_coverage: Scalar,
+    /// Uncertainty of `rectified_circle`, in rectified units. `None` if the final
+    /// fit to the edge failed.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub uncertainty: Option<Uncertainty>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -518,6 +522,7 @@ pub fn refine_ellipse_homography(
             image_residual: 0.0,
             rectified_residual: 0.0,
             inlier_coverage: 0.0,
+            uncertainty: None,
         });
     }
 
@@ -533,6 +538,7 @@ pub fn refine_ellipse_homography(
             image_residual: 0.0,
             rectified_residual: 0.0,
             inlier_coverage: 0.0,
+            uncertainty: None,
         });
     };
 
@@ -628,11 +634,14 @@ pub fn refine_ellipse_homography(
     }
 
     let mut circle = fit.fit.circle;
+    let mut uncertainty = None;
     if status != RefinementStatus::Degenerate
-        && let Some(fitted) = fit_rectified_contour(gradient, homography, &circle, &image_ellipse)
+        && let Some((fitted, sigma)) =
+            fit_rectified_contour(gradient, homography, &circle, &image_ellipse)
         && guard_circle(&fitted, &seed_circle, config)
     {
         circle = fitted;
+        uncertainty = Some(sigma);
         image_ellipse = rectified_circle_to_image_ellipse(homography, &circle)?;
     }
 
@@ -644,6 +653,7 @@ pub fn refine_ellipse_homography(
         image_residual: image_residual_from_observations(&image_ellipse, &last_observations),
         rectified_residual: fit.fit.evaluation.objective,
         inlier_coverage: fit.fit.evaluation.coverage,
+        uncertainty,
     })
 }
 
@@ -653,18 +663,21 @@ fn fit_rectified_contour(
     homography: &Homography,
     circle: &Circle,
     image_ellipse: &Ellipse,
-) -> Option<Circle> {
+) -> Option<(Circle, Uncertainty)> {
     let to_image = homography.inverse_matrix().cast::<f64>();
     // Rectified units per image pixel.
     let scale = (circle.radius / image_ellipse.mean_radius()) as f64;
     let start = Vector3::new(circle.center.x, circle.center.y, circle.radius).cast::<f64>();
-    let fit = fit_contour(gradient, start, Vector3::repeat(scale), |p, t| {
-        let (sin, cos) = t.sin_cos();
+    let fit = fit_contour(gradient, start, Vector3::repeat(scale), |p, [cos, sin]| {
         let q = to_image * Vector3::new(p[0] + p[2] * cos, p[1] + p[2] * sin, 1.0);
         (q[2].abs() > 1e-12).then(|| [q[0] / q[2], q[1] / q[2]])
     })?;
     let p = fit.params.cast::<Scalar>();
-    Some(Circle::new(PixelCoord::new(p[0], p[1]), p[2]))
+    let c = &fit.covariance;
+    Some((
+        Circle::new(PixelCoord::new(p[0], p[1]), p[2]),
+        Uncertainty::new(c.fixed_view::<2, 2>(0, 0).into_owned(), c[(2, 2)]),
+    ))
 }
 
 #[cfg(test)]

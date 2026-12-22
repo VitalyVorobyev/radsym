@@ -431,6 +431,7 @@ fn refine_circle_py(
         status: result.status,
         residual: result.residual,
         iterations: result.iterations,
+        uncertainty: result.uncertainty,
     })
 }
 
@@ -462,6 +463,7 @@ fn refine_ellipse_py(
         status: result.status,
         residual: result.residual,
         iterations: result.iterations,
+        uncertainty: result.uncertainty,
     })
 }
 
@@ -537,7 +539,7 @@ fn radial_center_refine_py(
 // Pipeline
 // ---------------------------------------------------------------------------
 
-/// Detect circles in a grayscale image using the full propose-score-refine pipeline.
+/// Detect circles in a grayscale image using the full propose-refine-score pipeline.
 ///
 /// This is a one-call convenience wrapper that runs:
 /// 1. Sobel gradient computation
@@ -744,6 +746,7 @@ fn radsym_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyHomographyRefinementResult>()?;
     m.add_class::<PyPointRefinementResult>()?;
     m.add_class::<PyDetection>()?;
+    m.add_class::<PyUncertainty>()?;
 
     // Opaque handles
     m.add_class::<PyGradientField>()?;

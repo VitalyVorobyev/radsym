@@ -7,11 +7,7 @@ test suite.
 
 ## 1. Metrology accuracy
 
-1. Subpixel edge localisation in ellipse and homography refinement. Today: 0.1 px
-   center error and 0.2 px axis error (medians) on synthetic discs.
-2. Published accuracy benchmark over radius, noise and blur, against ground truth.
-3. Covariance of center and radius per detection.
-4. One-call `detect_ellipses`.
+1. One-call `detect_ellipses`.
 
 ## 2. Throughput
 

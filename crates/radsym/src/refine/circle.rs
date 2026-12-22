@@ -17,7 +17,7 @@ use crate::support::radial_profile::peak_radius;
 
 use super::contour::fit_contour;
 use super::radial_center::radial_center_in_annulus;
-use super::result::{RefinementResult, RefinementStatus};
+use super::result::{RefinementResult, RefinementStatus, Uncertainty};
 
 /// Smallest half-width of the annulus used by the center fit, in pixels: room
 /// for the edge itself (about 3 px after the gradient operator) plus an initial
@@ -205,6 +205,7 @@ pub(crate) fn refine_circle_with_polarity(
             status,
             residual,
             iterations,
+            uncertainty: None,
         })
     };
 
@@ -252,9 +253,14 @@ pub(crate) fn refine_circle_with_polarity(
         center = new_center;
         radius = new_radius;
         if residual < config.convergence_tol && radius_shift < config.convergence_tol {
-            let circle = fit_circle_contour(gradient, &Circle::new(center, radius));
-            let status = RefinementStatus::Converged;
-            return stopped(circle.center, circle.radius, status, residual, iter + 1);
+            let fitted = fit_circle_contour(gradient, &Circle::new(center, radius));
+            return Ok(RefinementResult {
+                hypothesis: fitted.map_or(Circle::new(center, radius), |(circle, _)| circle),
+                status: RefinementStatus::Converged,
+                residual,
+                iterations: iter + 1,
+                uncertainty: fitted.map(|(_, uncertainty)| uncertainty),
+            });
         }
     }
 
@@ -262,17 +268,18 @@ pub(crate) fn refine_circle_with_polarity(
     stopped(center, radius, status, residual, config.max_iterations)
 }
 
-/// Fit the circle to its whole edge; keep it if that fails.
-fn fit_circle_contour(gradient: &GradientField, circle: &Circle) -> Circle {
+/// Fit the circle to its whole edge.
+fn fit_circle_contour(gradient: &GradientField, circle: &Circle) -> Option<(Circle, Uncertainty)> {
     let start = Vector3::new(circle.center.x, circle.center.y, circle.radius).cast::<f64>();
-    let point = |p: &Vector3<f64>, t: f64| {
-        let (sin, cos) = t.sin_cos();
+    let fit = fit_contour(gradient, start, Vector3::repeat(1.0), |p, [cos, sin]| {
         Some([p[0] + p[2] * cos, p[1] + p[2] * sin])
-    };
-    fit_contour(gradient, start, Vector3::repeat(1.0), point).map_or(*circle, |fit| {
-        let p = fit.params.cast::<Scalar>();
-        Circle::new(PixelCoord::new(p[0], p[1]), p[2])
-    })
+    })?;
+    let p = fit.params.cast::<Scalar>();
+    let c = &fit.covariance;
+    Some((
+        Circle::new(PixelCoord::new(p[0], p[1]), p[2]),
+        Uncertainty::new(c.fixed_view::<2, 2>(0, 0).into_owned(), c[(2, 2)]),
+    ))
 }
 
 #[cfg(test)]

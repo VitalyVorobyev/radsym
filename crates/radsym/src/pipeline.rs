@@ -18,7 +18,7 @@ use crate::propose::frst::{FrstConfig, FrstTuning, frst_response, frst_response_
 use crate::propose::rsd::{RsdConfig, rsd_response, rsd_response_fused};
 use crate::propose::seed::Proposal;
 use crate::refine::circle::{CircleRefineConfig, refine_circle_with_polarity};
-use crate::refine::result::RefinementStatus;
+use crate::refine::result::{RefinementStatus, Uncertainty};
 use crate::support::radial_profile::peak_radius;
 use crate::support::score::{
     ScoringConfig, SupportScore, SupportScoreBreakdown, score_circle_with_polarity,
@@ -258,6 +258,9 @@ pub struct Detection<T> {
     pub score: SupportScore,
     /// Refinement convergence status.
     pub status: RefinementStatus,
+    /// Uncertainty of the hypothesis, if the final fit to the edge succeeded.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub uncertainty: Option<Uncertainty>,
 }
 
 /// The concrete result type produced by [`detect_circles`].
@@ -451,6 +454,7 @@ fn run_detection<P: SourcePixel>(
                 hypothesis: refined.hypothesis,
                 score: breakdown.score(),
                 status: refined.status,
+                uncertainty: refined.uncertainty,
             };
             candidates.push((proposal, detection, breakdown));
         }

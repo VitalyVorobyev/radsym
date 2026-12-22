@@ -13,11 +13,18 @@
 //! curved surfaces caused by the PSF in 2D and 3D CT images." IEEE TPAMI 27(9),
 //! 1501-1507 (2005).
 
+use std::f64::consts::TAU;
+
 use nalgebra::{SMatrix, SVector};
 
 use crate::core::gradient::GradientField;
 use crate::core::scalar::Scalar;
 
+/// `[cos t, sin t]` of a contour parameter `t`.
+type Direction = [f64; 2];
+
+/// Step of `t` for derivatives along the contour.
+const DT: f64 = 1e-3;
 /// Newton steps; two or three suffice from a start within a pixel.
 const MAX_STEPS: usize = 10;
 /// Stop when no contour point moves farther than this (pixels).
@@ -27,10 +34,18 @@ const MAX_DISPLACEMENT: f64 = 2.0;
 /// Edge widths beyond this are not a blurred step edge (pixels squared).
 const MAX_EDGE_VARIANCE: f64 = 16.0;
 
+/// Contributions of points up to this many pixels apart along the contour are
+/// correlated: the gradient operator and the interpolation share their pixels.
+const CORRELATION_LENGTH: usize = 3;
+/// White pixel noise has this much more variance than the weighted window below
+/// sees after the Sobel operator and bilinear sampling (measured).
+const WINDOW_LOSS: f64 = 1.3;
+
 /// A fitted contour.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ContourFit<const N: usize> {
     pub params: SVector<f64, N>,
+    pub covariance: SMatrix<f64, N, N>,
 }
 
 /// One contour point: gradient profile across the contour and geometry.
@@ -45,7 +60,8 @@ struct Sample<const N: usize> {
     length: f64,
 }
 
-/// Move the contour `point(params, t)`, `t` in `[0, 2π)`, onto the nearest edge.
+/// Move the contour `point(params, [cos t, sin t])`, `t` in `[0, 2π)`, onto the
+/// nearest edge.
 ///
 /// `scale` is a typical step of each parameter that moves the contour by about a
 /// pixel. Returns `None` if the contour does not follow one edge.
@@ -53,12 +69,13 @@ pub(super) fn fit_contour<const N: usize>(
     gradient: &GradientField,
     start: SVector<f64, N>,
     scale: SVector<f64, N>,
-    point: impl Fn(&SVector<f64, N>, f64) -> Option<[f64; 2]>,
+    point: impl Fn(&SVector<f64, N>, Direction) -> Option<[f64; 2]>,
 ) -> Option<ContourFit<N>> {
+    let directions = contour_directions(&start, &point)?;
     let mut params = start;
     let mut sign = 0.0;
     for _ in 0..MAX_STEPS {
-        let samples = sample_contour(gradient, &params, &scale, &point)?;
+        let samples = sample_contour(gradient, &directions, &params, &scale, &point)?;
         let mean = mean_profile(&samples);
         if sign == 0.0 {
             sign = mean[1].signum();
@@ -82,28 +99,26 @@ pub(super) fn fit_contour<const N: usize>(
         }
     }
 
-    let samples = sample_contour(gradient, &params, &scale, &point)?;
+    let samples = sample_contour(gradient, &directions, &params, &scale, &point)?;
     let mean = mean_profile(&samples);
     let (normal, _) = normal_equations(&samples, &mean, sign)?;
-    params += normal
-        .cholesky()?
-        .solve(&blur_shift(&samples, &mean, sign)?);
-    Some(ContourFit { params })
+    let inverse = normal.cholesky()?.inverse();
+    params += inverse * blur_shift(&samples, &mean, sign)?;
+    Some(ContourFit {
+        params,
+        covariance: inverse * slope_covariance(&samples, sign) * inverse,
+    })
 }
 
-fn sample_contour<const N: usize>(
-    gradient: &GradientField,
+/// Directions of about one contour point per pixel of circumference, each with
+/// its neighbors `DT` before and after.
+fn contour_directions<const N: usize>(
     params: &SVector<f64, N>,
-    scale: &SVector<f64, N>,
-    point: &impl Fn(&SVector<f64, N>, f64) -> Option<[f64; 2]>,
-) -> Option<Vec<Sample<N>>> {
-    use std::f64::consts::TAU;
-    const DT: f64 = 1e-3;
-    const STEP: f64 = 1e-3;
-
-    // About one point per pixel of circumference.
+    point: &impl Fn(&SVector<f64, N>, Direction) -> Option<[f64; 2]>,
+) -> Option<Vec<[Direction; 3]>> {
+    let direction = |t: f64| [t.cos(), t.sin()];
     let coarse: Vec<[f64; 2]> = (0..16)
-        .map(|i| point(params, TAU * i as f64 / 16.0))
+        .map(|i| point(params, direction(TAU * i as f64 / 16.0)))
         .collect::<Option<_>>()?;
     let perimeter: f64 = (0..16)
         .map(|i| {
@@ -112,14 +127,32 @@ fn sample_contour<const N: usize>(
         })
         .sum();
     let count = (perimeter.ceil() as usize).clamp(24, 4096);
+    Some(
+        (0..count)
+            .map(|i| {
+                let t = TAU * i as f64 / count as f64;
+                [t - DT, t, t + DT].map(direction)
+            })
+            .collect(),
+    )
+}
 
+fn sample_contour<const N: usize>(
+    gradient: &GradientField,
+    directions: &[[Direction; 3]],
+    params: &SVector<f64, N>,
+    scale: &SVector<f64, N>,
+    point: &impl Fn(&SVector<f64, N>, Direction) -> Option<[f64; 2]>,
+) -> Option<Vec<Sample<N>>> {
+    const STEP: f64 = 1e-3;
+
+    let count = directions.len();
     let (gx, gy) = (gradient.gx(), gradient.gy());
     let mut samples = Vec::with_capacity(count);
-    for i in 0..count {
-        let t = TAU * i as f64 / count as f64;
-        let [x, y] = point(params, t)?;
-        let [xa, ya] = point(params, t - DT)?;
-        let [xb, yb] = point(params, t + DT)?;
+    for &[before, here, after] in directions {
+        let [x, y] = point(params, here)?;
+        let [xa, ya] = point(params, before)?;
+        let [xb, yb] = point(params, after)?;
         let (dx, dy) = ((xb - xa) / (2.0 * DT), (yb - ya) / (2.0 * DT));
         let (ddx, ddy) = (
             (xb - 2.0 * x + xa) / (DT * DT),
@@ -150,7 +183,7 @@ fn sample_contour<const N: usize>(
         for k in 0..N {
             let mut shifted = *params;
             shifted[k] += STEP * scale[k];
-            let [sx, sy] = point(&shifted, t)?;
+            let [sx, sy] = point(&shifted, here)?;
             jacobian[k] = ((sx - x) * nx + (sy - y) * ny) / (STEP * scale[k]);
         }
         samples.push(Sample {
@@ -174,13 +207,17 @@ fn mean_profile<const N: usize>(samples: &[Sample<N>]) -> [f64; 3] {
     mean
 }
 
-/// Gradient, its slope and its curvature at the middle of a profile.
-fn derivatives(p: &[f64; 3], sign: f64) -> (f64, f64, f64) {
-    (
-        sign * p[1],
-        sign * (p[2] - p[0]) / 2.0,
-        sign * (p[2] - 2.0 * p[1] + p[0]),
-    )
+/// Edge strength at the middle of a profile, and the slope there.
+fn strength_and_slope(p: &[f64; 3], sign: f64) -> (f64, f64) {
+    ((sign * p[1]).max(0.0), sign * (p[2] - p[0]) / 2.0)
+}
+
+/// Width of the edge as a variance, from the mean profile; exact for a Gaussian.
+/// `None` if the profile does not peak in the middle.
+fn edge_variance(mean: &[f64; 3], sign: f64) -> Option<f64> {
+    let [before, middle, after] = mean.map(|v| (sign * v).max(0.0));
+    let variance = 1.0 / (2.0 * middle.ln() - before.ln() - after.ln());
+    (variance > 0.0 && variance.is_finite()).then_some(variance)
 }
 
 /// Matrix and right-hand side of one step.
@@ -192,20 +229,14 @@ fn normal_equations<const N: usize>(
     mean: &[f64; 3],
     sign: f64,
 ) -> Option<(SMatrix<f64, N, N>, SVector<f64, N>)> {
-    let (_, _, mean_curvature) = derivatives(mean, sign);
-    let strength: f64 = samples
-        .iter()
-        .map(|s| s.length * derivatives(&s.profile, sign).0.max(0.0))
-        .sum();
-    // Written so that NaN fails too.
-    let sharpness = -mean_curvature / strength;
-    if !(sharpness > 0.0 && sharpness.is_finite()) {
-        return None;
-    }
+    // Change of the measured slope per pixel of displacement, relative to the
+    // strength: that of a Gaussian of this width.
+    let variance = edge_variance(mean, sign)?;
+    let sharpness = (-0.5 / variance).exp() / variance;
     let (mut normal, mut slope) = (SMatrix::zeros(), SVector::zeros());
     for s in samples {
-        let (value, first, _) = derivatives(&s.profile, sign);
-        normal += s.jacobian * s.jacobian.transpose() * (s.length * value.max(0.0) * sharpness);
+        let (strength, first) = strength_and_slope(&s.profile, sign);
+        normal += s.jacobian * s.jacobian.transpose() * (s.length * strength * sharpness);
         slope += s.jacobian * (s.length * first);
     }
     Some((normal, slope))
@@ -217,24 +248,43 @@ fn blur_shift<const N: usize>(
     mean: &[f64; 3],
     sign: f64,
 ) -> Option<SVector<f64, N>> {
-    let [before, middle, after] = mean.map(|v| (sign * v).max(0.0));
-    // Exact for a Gaussian profile, whatever its height.
-    let variance = 1.0 / (2.0 * middle.ln() - before.ln() - after.ln());
-    if !(0.0..=MAX_EDGE_VARIANCE).contains(&variance) {
+    let variance = edge_variance(mean, sign)?;
+    if variance > MAX_EDGE_VARIANCE {
         return Some(SVector::zeros());
     }
-    let (_, _, mean_curvature) = derivatives(mean, sign);
-    let strength: f64 = samples
-        .iter()
-        .map(|s| s.length * derivatives(&s.profile, sign).0.max(0.0))
-        .sum();
-    let sharpness = -mean_curvature / strength;
+    let sharpness = (-0.5 / variance).exp() / variance;
     let mut shift = SVector::zeros();
     for s in samples {
-        let weight = s.length * derivatives(&s.profile, sign).0.max(0.0) * sharpness;
+        let weight = s.length * strength_and_slope(&s.profile, sign).0 * sharpness;
         shift += s.jacobian * (weight * 0.5 * variance * s.curvature);
     }
     Some(shift)
+}
+
+/// Covariance of the right-hand side, from its scatter along the contour.
+///
+/// At the optimum the slopes average to zero, so what is left of them is noise
+/// and model error. This is the sandwich estimator with Bartlett weights for the
+/// correlation of neighbors: Newey, W.K., West, K.D., Econometrica 55(3),
+/// 703-708 (1987).
+fn slope_covariance<const N: usize>(samples: &[Sample<N>], sign: f64) -> SMatrix<f64, N, N> {
+    let terms: Vec<SVector<f64, N>> = samples
+        .iter()
+        .map(|s| s.jacobian * (s.length * strength_and_slope(&s.profile, sign).1))
+        .collect();
+    let mut sum = SMatrix::zeros();
+    for (i, a) in terms.iter().enumerate() {
+        sum += a * a.transpose();
+        for lag in 1..=CORRELATION_LENGTH {
+            let weight = 1.0 - lag as f64 / (CORRELATION_LENGTH + 1) as f64;
+            let product = a * terms[(i + lag) % terms.len()].transpose() * weight;
+            sum += product + product.transpose();
+        }
+    }
+    // The fit has absorbed part of the noise: `N` of the independent stretches of
+    // the contour, each as long as the window.
+    let absorbed = (N * (CORRELATION_LENGTH + 1)) as f64 / terms.len() as f64;
+    sum * (WINDOW_LOSS / (1.0 - absorbed).max(0.25))
 }
 
 fn largest_displacement<const N: usize>(samples: &[Sample<N>], step: &SVector<f64, N>) -> f64 {

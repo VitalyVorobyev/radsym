@@ -138,3 +138,20 @@ def test_every_proposer_finds_the_disc_once(proposer):
 def test_unknown_proposer_is_rejected():
     with pytest.raises(ValueError, match="proposer"):
         radsym.DetectCirclesConfig(proposer="hough")
+
+
+def test_uncertainty_grows_with_noise():
+    y, x = np.mgrid[:96, :96]
+    disc = 60 + 100 * np.clip(20.5 - np.hypot(x - 47.3, y - 48.6), 0, 1)
+    config = radsym.DetectCirclesConfig(radii=[18, 20, 22], polarity="bright")
+    sigmas = []
+    for noise in (2, 15):
+        image = disc + np.random.default_rng(1).normal(0, noise, disc.shape)
+        (found,) = radsym.detect_circles(np.clip(image, 0, 255).astype(np.uint8), config)
+        uncertainty = found.uncertainty
+        (cxx, cxy), (cyx, cyy) = uncertainty.center_covariance
+        assert cxy == cyx and cxx > 0 and cyy > 0
+        assert uncertainty.radius_sigma > 0
+        sigmas.append(uncertainty.center_sigma)
+    # 7.5 times the noise; pixelation adds to the smaller sigma.
+    assert 3 < sigmas[1] / sigmas[0] < 7.5

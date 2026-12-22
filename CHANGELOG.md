@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.0] - 2026-12-22
 
-`detect_circles` now tells targets from noise with its default settings.
+`detect_circles` tells targets from noise with its default settings, and refinement
+is about ten times as accurate for ellipses.
 
 ### Migration
 
@@ -30,9 +31,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one-call pipeline, in Rust, Python and JavaScript, all with ROI support.
 - `validate()` on every config. NaN and unbounded counts are errors.
 - `AffineFrstConfig::polarity` and `AffineMap::ellipse`.
+- `Uncertainty` (covariance of the center, sigma of the radius) on refinement
+  results and detections, in Rust and Python.
+- `examples/accuracy_report.rs`: errors against exact ground truth, published in
+  the book.
 
 ### Changed
 
+- Circle, ellipse and homography refinement end with a fit to the whole edge.
+  Median center errors of ellipses drop from 0.13 to 0.01 px on clean edges, those
+  of circles in strong noise from 0.4 to 0.07 px. `refine_circle` takes about 30%
+  longer.
+- Radii and axes are corrected for the shift that blur causes on curved edges, so
+  they come out slightly larger (0.03 px at radius 20 in a sharp image).
 - The support score is computed on the refined circle, weighted by gradient
   magnitude, and accepts only edges of the configured polarity.
 - Proposals whose refinement fails are rejected as `RefinementFailed` instead of

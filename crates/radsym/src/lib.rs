@@ -138,7 +138,7 @@ pub use crate::refine::homography::{
 pub use crate::refine::radial_center::{
     RadialCenterConfig, radial_center_refine, radial_center_refine_from_gradient,
 };
-pub use crate::refine::result::{RefinementResult, RefinementStatus};
+pub use crate::refine::result::{RefinementResult, RefinementStatus, Uncertainty};
 
 // Pipeline
 pub use crate::pipeline::{
