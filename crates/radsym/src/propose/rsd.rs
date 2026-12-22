@@ -13,11 +13,13 @@
 //! (about 1.15×; the blur dominates both) at the cost of lower discrimination
 //! against non-symmetric features (no orientation consistency check).
 
+use super::frst::{MIN_SMOOTHING_SIGMA, smoothing_gain};
 use crate::core::error::Result;
 use crate::core::gradient::GradientField;
 use crate::core::image_view::OwnedImage;
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
+
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
@@ -92,7 +94,8 @@ fn accumulate_response(sum: &mut OwnedImage<Scalar>, single: &OwnedImage<Scalar>
 ///
 /// Magnitude-only voting: each pixel with sufficient gradient magnitude
 /// votes along its gradient direction, accumulating `|g|` at the target
-/// pixel. No orientation accumulator is maintained. This is the
+/// pixel. No orientation accumulator is maintained. The result is weighted so
+/// that a full circle has the same peak at every radius. This is the
 /// single-radius vote primitive; use [`rsd_response`] to combine
 /// contributions across all radii in [`RsdConfig::radii`].
 ///
@@ -194,9 +197,14 @@ pub fn rsd_response_single(
         }
     }
 
-    // Gaussian smoothing
-    let sigma = config.smoothing_factor * radius as Scalar;
-    if sigma > 0.5 {
+    // Weight by the height of the smoothed peak, which is the same at every radius
+    // for a full circle: its votes grow with the radius, the kernel spreads them.
+    let sigma = config.smoothing_factor * radius_f;
+    let weight = smoothing_gain(sigma) / radius_f;
+    for value in acc.data_mut() {
+        *value *= weight;
+    }
+    if sigma > MIN_SMOOTHING_SIGMA {
         crate::core::blur::gaussian_blur_inplace(&mut acc, sigma);
     }
 

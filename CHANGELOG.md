@@ -14,11 +14,12 @@ range.
 
 ### Migration
 
-- **FRST responses have a new scale**, about `2π (smoothing_factor · radius)²` times the
-  old one. Adjust `nms.threshold` if you set it. RSD and the fused variants are
-  unchanged.
-- JavaScript: rows of `detect_circles_detailed` have 10 values instead of 8. The
-  first 8 are the same, followed by `center_sigma` and `radius_sigma`.
+- **FRST and RSD responses have a new scale.** Adjust `nms.threshold` if you set it.
+  Per radius, with `g = 2π (smoothing_factor · radius)²`, FRST is `g` times the old
+  response and RSD `g / radius` times. The fused variants are unchanged.
+- JavaScript: rows of `detect_circles_detailed` have 9 values instead of 8. The
+  degenerate flag, which was always 0, is gone, so `status` is now at index 6.
+  `center_sigma` and `radius_sigma` follow it.
 
 ### Added
 
@@ -33,8 +34,9 @@ range.
 
 ### Fixed
 
-- FRST, also with a homography, missed most single targets when given many radii: the
-  stray votes of small radii drowned large targets.
+- FRST (also with a homography) and RSD missed many targets when given a wide range of
+  radii: the stray votes of small radii drowned large targets.
+- `frst_response_homography` validates its config.
 - `refine_circle` reported a circle without an edge as `MaxIterations`. It is now
   `Degenerate`, and `detect_circles` no longer returns such circles.
 - A refined shape could get the score of a strong edge farther away.

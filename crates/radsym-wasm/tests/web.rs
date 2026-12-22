@@ -335,28 +335,23 @@ fn test_detect_circles_detailed_stride_and_values() {
         .expect("detect_circles_detailed should succeed");
     assert!(result.length() > 0, "should detect at least one circle");
     assert_eq!(
-        result.length() % 10,
+        result.length() % 9,
         0,
-        "result length must be multiple of 10"
+        "result length must be multiple of 9"
     );
 
     let data: Vec<f32> = result.to_vec();
-    let count = data.len() / 10;
+    let count = data.len() / 9;
     for i in 0..count {
-        let base = i * 10;
+        let base = i * 9;
         let total = data[base + 3];
         let ringness = data[base + 4];
         let coverage = data[base + 5];
-        let degenerate = data[base + 6];
-        let status = data[base + 7];
+        let status = data[base + 6];
 
         assert!((0.0..=1.0).contains(&total), "total score in [0, 1]");
         assert!((0.0..=1.0).contains(&ringness), "ringness in [0, 1]");
         assert!((0.0..=1.0).contains(&coverage), "coverage in [0, 1]");
-        assert!(
-            degenerate == 0.0 || degenerate == 1.0,
-            "is_degenerate must be 0 or 1"
-        );
         assert!(
             status == 0.0 || status == 1.0 || status == 2.0 || status == 3.0,
             "status must be 0..3"
@@ -382,7 +377,7 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
     // Also get stride-4 result to verify count matches
     let wasm_basic = processor.detect_circles(&rgba, w, h).unwrap();
     assert_eq!(
-        wasm_data.len() / 10,
+        wasm_data.len() / 9,
         wasm_basic.length() as usize / 4,
         "detailed and basic must have same detection count"
     );
@@ -398,7 +393,7 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
 
     assert_eq!(
         wasm_data.len(),
-        detections.len() * 10,
+        detections.len() * 9,
         "detection count mismatch"
     );
     for (i, (det, breakdown)) in detections
@@ -406,7 +401,7 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
         .zip(&diagnostics.score_breakdowns)
         .enumerate()
     {
-        let base = i * 10;
+        let base = i * 9;
         assert_eq!(wasm_data[base], det.hypothesis.center.x, "det {i} x");
         assert_eq!(wasm_data[base + 1], det.hypothesis.center.y, "det {i} y");
         assert_eq!(wasm_data[base + 2], det.hypothesis.radius, "det {i} r");
@@ -417,8 +412,6 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
             breakdown.angular_coverage,
             "det {i} coverage"
         );
-        let expected_degen = if breakdown.is_degenerate { 1.0 } else { 0.0 };
-        assert_eq!(wasm_data[base + 6], expected_degen, "det {i} is_degenerate");
         let expected_status = match det.status {
             radsym::RefinementStatus::Converged => 0.0,
             radsym::RefinementStatus::MaxIterations => 1.0,
@@ -426,10 +419,10 @@ fn test_detect_circles_detailed_matches_native_ringgrid() {
             radsym::RefinementStatus::OutOfBounds => 3.0,
             _ => -1.0,
         };
-        assert_eq!(wasm_data[base + 7], expected_status, "det {i} status");
+        assert_eq!(wasm_data[base + 6], expected_status, "det {i} status");
         let uncertainty = det.uncertainty.unwrap();
-        assert_eq!(wasm_data[base + 8], uncertainty.center_sigma(), "det {i}");
-        assert_eq!(wasm_data[base + 9], uncertainty.radius_sigma, "det {i}");
+        assert_eq!(wasm_data[base + 7], uncertainty.center_sigma(), "det {i}");
+        assert_eq!(wasm_data[base + 8], uncertainty.radius_sigma, "det {i}");
     }
 }
 

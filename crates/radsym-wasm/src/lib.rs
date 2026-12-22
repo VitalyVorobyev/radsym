@@ -120,8 +120,8 @@ pub fn default_config_json() -> Result<String, JsValue> {
 /// | Method | Type | Stride | Fields |
 /// |--------|------|--------|--------|
 /// | `detect_circles` | `Float32Array` | 4 | `[x, y, radius, score, ...]` |
-/// | `detect_circles_detailed` | `Float32Array` | 10 | `[x, y, r, score, ringness, coverage, degen, status, center_sigma, radius_sigma, ...]` |
-/// | `detect_circles_detailed_with` | `Float32Array` | 10 | same layout, for a chosen proposer |
+/// | `detect_circles_detailed` | `Float32Array` | 9 | `[x, y, r, score, ringness, coverage, status, center_sigma, radius_sigma, ...]` |
+/// | `detect_circles_detailed_with` | `Float32Array` | 9 | same layout, for a chosen proposer |
 /// | `detect_ellipses` | `Float32Array` | 8 | `[x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]` |
 /// | `frst_response` | `Float32Array` | 1 | row-major response values |
 /// | `rsd_response` | `Float32Array` | 1 | row-major response values |
@@ -211,11 +211,10 @@ impl RadSymProcessor {
 
     /// Run the full detection pipeline, returning detailed per-detection info.
     ///
-    /// Returns a `Float32Array` with stride 10:
-    /// `[x, y, radius, total_score, ringness, angular_coverage, is_degenerate, status,
+    /// Returns a `Float32Array` with stride 9:
+    /// `[x, y, radius, total_score, ringness, angular_coverage, status,
     /// center_sigma, radius_sigma, ...]`
     ///
-    /// - `is_degenerate` is always `0.0`: degenerate candidates are not reported.
     /// - `status`: `0.0` = Converged, `1.0` = MaxIterations.
     /// - `center_sigma` and `radius_sigma` are the estimated errors in pixels, `NaN`
     ///   if unknown.
@@ -678,7 +677,6 @@ fn detect_detailed(
                 d.score.total,
                 breakdown.ringness,
                 breakdown.angular_coverage,
-                f32::from(u8::from(breakdown.is_degenerate)),
                 status_code(d.status),
                 center_sigma,
                 radius_sigma,
@@ -743,7 +741,7 @@ mod tests {
         let image = ImageView::from_slice(&data, 160, 100).unwrap();
         let config = DetectCirclesConfig::for_radii([9, 10, 11]).polarity(Polarity::Bright);
         let near = |flat: &[f32], x: f32, y: f32| {
-            flat.chunks(10)
+            flat.chunks(9)
                 .any(|d| (d[0] - x).hypot(d[1] - y) < 0.5 && (d[2] - 10.0).abs() < 0.5)
         };
         for proposer in PROPOSERS {
@@ -756,7 +754,7 @@ mod tests {
             let some = detect_detailed(&image, &cropped.proposer(proposer)).unwrap();
             assert!(near(&some, 120.0, 60.0), "{proposer:?}: {some:?}");
             assert!(
-                some.chunks(10).all(|d| d[0] >= 80.0),
+                some.chunks(9).all(|d| d[0] >= 80.0),
                 "{proposer:?}: {some:?}"
             );
         }

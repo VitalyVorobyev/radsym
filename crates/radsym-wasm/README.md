@@ -162,7 +162,7 @@ voting algorithm of the detection methods. `response_heatmap` and
 | Method | Return type | Stride | Fields |
 |--------|------------|--------|--------|
 | `detect_circles` | `Float32Array` | 4 | `x, y, radius, score` |
-| `detect_circles_detailed` | `Float32Array` | 10 | `x, y, radius, score, ringness, coverage, degenerate, status, center_sigma, radius_sigma` |
+| `detect_circles_detailed` | `Float32Array` | 9 | `x, y, radius, score, ringness, coverage, status, center_sigma, radius_sigma` |
 | `detect_ellipses` | `Float32Array` | 8 | `x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma` |
 | `frst_response` | `Float32Array` | 1 | response value |
 | `frst_response_fused` | `Float32Array` | 1 | response value |

@@ -561,6 +561,7 @@ pub fn frst_response_homography(
     grid: RectifiedGrid,
     config: &FrstConfig,
 ) -> Result<RectifiedResponseMap> {
+    config.validate()?;
     let mut response = OwnedImage::<Scalar>::zeros(grid.width, grid.height)?;
     let mut scale_hints = OwnedImage::<Scalar>::zeros(grid.width, grid.height)?;
     let mut best_per_pixel = vec![Scalar::NEG_INFINITY; grid.width * grid.height];

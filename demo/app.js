@@ -323,11 +323,11 @@ function run() {
 
 function parseDetections(arr) {
   const out = [];
-  for (let i = 0; i + 9 < arr.length; i += 10) {
+  for (let i = 0; i + 8 < arr.length; i += 9) {
     out.push({
       x: arr[i], y: arr[i + 1], r: arr[i + 2], score: arr[i + 3],
-      ringness: arr[i + 4], coverage: arr[i + 5], degenerate: arr[i + 6] > 0.5, status: arr[i + 7] | 0,
-      centerSigma: arr[i + 8], radiusSigma: arr[i + 9],
+      ringness: arr[i + 4], coverage: arr[i + 5], status: arr[i + 6] | 0,
+      centerSigma: arr[i + 7], radiusSigma: arr[i + 8],
     });
   }
   return out;
