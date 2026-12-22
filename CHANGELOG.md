@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Type stubs for the Python package.
+- Python: type stubs, `detect_circles_with_diagnostics` and
+  `detect_ellipses_with_diagnostics`.
 - `detect_ellipses` in JavaScript, including uncertainties.
 
 ### Changed

@@ -13,10 +13,9 @@ test suite.
 
 1. Browser: uncertainties of circles, with the next breaking release (they change the
    layout of `detect_circles_detailed`).
-2. Python: the diagnostics channel.
-3. Search over an unknown radius range through the pyramid.
-4. Property tests for determinism and translation invariance.
-5. Boolean region masks in addition to the rectangular ROI.
+2. Search over an unknown radius range through the pyramid.
+3. Property tests for determinism and translation invariance.
+4. Boolean region masks in addition to the rectangular ROI.
 
 ## Not planned
 

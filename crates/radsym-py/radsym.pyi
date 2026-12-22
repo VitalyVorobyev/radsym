@@ -395,6 +395,28 @@ class EllipseDetection:
     @property
     def converged(self) -> bool: ...
 
+@final
+class RejectedProposal:
+    @property
+    def proposal(self) -> Proposal: ...
+    @property
+    def reason(
+        self,
+    ) -> Literal["degenerate", "low_score", "refinement_failed", "duplicate"]: ...
+    @property
+    def score(self) -> SupportScore: ...
+
+@final
+class DetectionDiagnostics:
+    @property
+    def response(self) -> ResponseMap: ...
+    @property
+    def proposals(self) -> list[Proposal]: ...
+    @property
+    def rejected(self) -> list[RejectedProposal]: ...
+    @property
+    def scores(self) -> list[SupportScore]: ...
+
 # Detection
 
 def detect_circles(
@@ -405,6 +427,14 @@ def detect_ellipses(
     config: Optional[DetectCirclesConfig] = None,
     refinement: Optional[EllipseRefineConfig] = None,
 ) -> list[EllipseDetection]: ...
+def detect_circles_with_diagnostics(
+    image: _Image, config: Optional[DetectCirclesConfig] = None
+) -> tuple[list[Detection], DetectionDiagnostics]: ...
+def detect_ellipses_with_diagnostics(
+    image: _Image,
+    config: Optional[DetectCirclesConfig] = None,
+    refinement: Optional[EllipseRefineConfig] = None,
+) -> tuple[list[EllipseDetection], DetectionDiagnostics]: ...
 
 # Gradient and pyramid
 

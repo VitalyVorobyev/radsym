@@ -45,38 +45,54 @@ fn gradient_from_any(
     }
 }
 
-enum DetectorConfig {
-    Circles(radsym::DetectCirclesConfig),
-    Ellipses(radsym::DetectEllipsesConfig),
+type DetectionOutput<T> = (
+    Vec<radsym::Detection<T>>,
+    radsym::diagnostics::DetectionDiagnostics,
+);
+
+/// A config that selects one of the one-call pipelines.
+trait Detector: Sync {
+    type Shape: Send;
+    fn detect<P: radsym::SourcePixel>(
+        &self,
+        image: &radsym::ImageView<'_, P>,
+    ) -> radsym::Result<DetectionOutput<Self::Shape>>;
 }
 
-enum Detections {
-    Circles(Vec<radsym::CircleDetection>),
-    Ellipses(Vec<radsym::EllipseDetection>),
+impl Detector for radsym::DetectCirclesConfig {
+    type Shape = radsym::Circle;
+    fn detect<P: radsym::SourcePixel>(
+        &self,
+        image: &radsym::ImageView<'_, P>,
+    ) -> radsym::Result<DetectionOutput<Self::Shape>> {
+        radsym::detect_circles_with_diagnostics(image, self)
+    }
 }
 
-/// Run the full detection pipeline on a numpy array of dtype uint8/uint16/float32,
+impl Detector for radsym::DetectEllipsesConfig {
+    type Shape = radsym::Ellipse;
+    fn detect<P: radsym::SourcePixel>(
+        &self,
+        image: &radsym::ImageView<'_, P>,
+    ) -> radsym::Result<DetectionOutput<Self::Shape>> {
+        radsym::detect_ellipses_with_diagnostics(image, self)
+    }
+}
+
+/// Run a detection pipeline on a numpy array of dtype uint8/uint16/float32,
 /// releasing the GIL during the compute.
-fn detect_from_any(
+fn detect_from_any<D: Detector>(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
-    cfg: &DetectorConfig,
-) -> PyResult<Detections> {
-    fn run<T: numpy::Element + radsym::SourcePixel>(
+    cfg: &D,
+) -> PyResult<DetectionOutput<D::Shape>> {
+    fn run<T: numpy::Element + radsym::SourcePixel, D: Detector>(
         py: Python<'_>,
         arr: &PyReadonlyArray2<T>,
-        cfg: &DetectorConfig,
-    ) -> PyResult<Detections> {
+        cfg: &D,
+    ) -> PyResult<DetectionOutput<D::Shape>> {
         let owned = numpy_to_owned(arr)?;
-        py.detach(|| match cfg {
-            DetectorConfig::Circles(cfg) => {
-                radsym::detect_circles(&owned.view(), cfg).map(Detections::Circles)
-            }
-            DetectorConfig::Ellipses(cfg) => {
-                radsym::detect_ellipses(&owned.view(), cfg).map(Detections::Ellipses)
-            }
-        })
-        .map_err(to_pyerr)
+        py.detach(|| cfg.detect(&owned.view())).map_err(to_pyerr)
     }
     if let Ok(arr) = image.extract::<PyReadonlyArray2<u8>>() {
         run(py, &arr, cfg)
@@ -581,13 +597,33 @@ fn detect_circles_py(
     config: Option<&PyDetectCirclesConfig>,
 ) -> PyResult<Vec<PyDetection>> {
     let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    match detect_from_any(py, image, &DetectorConfig::Circles(cfg))? {
-        Detections::Circles(found) => Ok(found
-            .into_iter()
-            .map(|inner| PyDetection { inner })
-            .collect()),
-        Detections::Ellipses(_) => unreachable!("circles were requested"),
-    }
+    Ok(py_circles(detect_from_any(py, image, &cfg)?.0))
+}
+
+fn py_circles(found: Vec<radsym::CircleDetection>) -> Vec<PyDetection> {
+    found
+        .into_iter()
+        .map(|inner| PyDetection { inner })
+        .collect()
+}
+
+/// ``detect_circles``, and how it came to its result.
+///
+/// Returns:
+///     tuple[list[Detection], DetectionDiagnostics]
+#[pyfunction]
+#[pyo3(name = "detect_circles_with_diagnostics", signature = (image, config=None))]
+fn detect_circles_with_diagnostics_py(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    config: Option<&PyDetectCirclesConfig>,
+) -> PyResult<(Vec<PyDetection>, PyDetectionDiagnostics)> {
+    let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
+    let (found, diagnostics) = detect_from_any(py, image, &cfg)?;
+    Ok((
+        py_circles(found),
+        PyDetectionDiagnostics::new(py, diagnostics)?,
+    ))
 }
 
 /// Detect ellipses, such as circles seen at an angle.
@@ -616,18 +652,50 @@ fn detect_ellipses_py(
     config: Option<&PyDetectCirclesConfig>,
     refinement: Option<&PyEllipseRefineConfig>,
 ) -> PyResult<Vec<PyEllipseDetection>> {
+    let cfg = ellipses_config(config, refinement);
+    Ok(py_ellipses(detect_from_any(py, image, &cfg)?.0))
+}
+
+fn ellipses_config(
+    config: Option<&PyDetectCirclesConfig>,
+    refinement: Option<&PyEllipseRefineConfig>,
+) -> radsym::DetectEllipsesConfig {
     let mut cfg =
         radsym::DetectEllipsesConfig::from(config.map(|c| c.inner.clone()).unwrap_or_default());
     if let Some(refinement) = refinement {
         cfg.refinement = refinement.inner.clone();
     }
-    match detect_from_any(py, image, &DetectorConfig::Ellipses(cfg))? {
-        Detections::Ellipses(found) => Ok(found
-            .into_iter()
-            .map(|inner| PyEllipseDetection { inner })
-            .collect()),
-        Detections::Circles(_) => unreachable!("ellipses were requested"),
-    }
+    cfg
+}
+
+fn py_ellipses(found: Vec<radsym::EllipseDetection>) -> Vec<PyEllipseDetection> {
+    found
+        .into_iter()
+        .map(|inner| PyEllipseDetection { inner })
+        .collect()
+}
+
+/// ``detect_ellipses``, and how it came to its result.
+///
+/// Returns:
+///     tuple[list[EllipseDetection], DetectionDiagnostics]
+#[pyfunction]
+#[pyo3(
+    name = "detect_ellipses_with_diagnostics",
+    signature = (image, config=None, refinement=None)
+)]
+fn detect_ellipses_with_diagnostics_py(
+    py: Python<'_>,
+    image: &Bound<'_, PyAny>,
+    config: Option<&PyDetectCirclesConfig>,
+    refinement: Option<&PyEllipseRefineConfig>,
+) -> PyResult<(Vec<PyEllipseDetection>, PyDetectionDiagnostics)> {
+    let cfg = ellipses_config(config, refinement);
+    let (found, diagnostics) = detect_from_any(py, image, &cfg)?;
+    Ok((
+        py_ellipses(found),
+        PyDetectionDiagnostics::new(py, diagnostics)?,
+    ))
 }
 
 /// Greedily suppress proposals that are closer than `min_distance`.
@@ -808,6 +876,8 @@ fn radsym_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyPointRefinementResult>()?;
     m.add_class::<PyDetection>()?;
     m.add_class::<PyEllipseDetection>()?;
+    m.add_class::<PyRejectedProposal>()?;
+    m.add_class::<PyDetectionDiagnostics>()?;
     m.add_class::<PyUncertainty>()?;
 
     // Opaque handles
@@ -831,6 +901,8 @@ fn radsym_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rerank_proposals_homography_py, m)?)?;
     m.add_function(wrap_pyfunction!(detect_circles_py, m)?)?;
     m.add_function(wrap_pyfunction!(detect_ellipses_py, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_circles_with_diagnostics_py, m)?)?;
+    m.add_function(wrap_pyfunction!(detect_ellipses_with_diagnostics_py, m)?)?;
     m.add_function(wrap_pyfunction!(suppress_proposals_by_distance_py, m)?)?;
     m.add_function(wrap_pyfunction!(score_circle_support_py, m)?)?;
     m.add_function(wrap_pyfunction!(score_ellipse_support_py, m)?)?;
