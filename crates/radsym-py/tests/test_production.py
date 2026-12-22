@@ -173,3 +173,23 @@ def test_detect_ellipses_finds_a_tilted_circle():
     # The axis ratio is 1.7.
     limited = radsym.EllipseRefineConfig(max_axis_ratio=1.4)
     assert radsym.detect_ellipses(image, config, limited) == []
+
+
+@pytest.mark.parametrize("shape", ["circles", "ellipses"])
+def test_diagnostics_account_for_every_proposal(shape):
+    image = np.random.default_rng(1).normal(60, 8, (96, 96)) + disk(cx=40, hi=100)
+    image = image.astype(np.float32)
+    config = radsym.DetectCirclesConfig(radii=[10, 11, 12, 13, 14], polarity="bright")
+    detect = getattr(radsym, f"detect_{shape}_with_diagnostics")
+    found, diagnostics = detect(image, config)
+    plain = getattr(radsym, f"detect_{shape}")(image, config)
+    assert [repr(d) for d in found] == [repr(d) for d in plain]
+    assert len(found) == 1
+    assert [s.total for s in diagnostics.scores] == [d.score for d in found]
+    assert len(found) + len(diagnostics.rejected) == len(diagnostics.proposals)
+    assert diagnostics.rejected
+    for rejected in diagnostics.rejected:
+        assert rejected.reason in ("degenerate", "low_score", "refinement_failed", "duplicate")
+        if rejected.reason == "low_score":
+            assert rejected.score.total < 0.5
+    assert diagnostics.response.to_numpy().shape == image.shape

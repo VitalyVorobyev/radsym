@@ -620,7 +620,132 @@ impl PyEllipseDetection {
     }
 }
 
+/// A proposal that did not become a detection.
+///
+/// Attributes:
+///     proposal (Proposal): The rejected proposal.
+///     reason (str): ``"degenerate"``, ``"low_score"``, ``"refinement_failed"`` or
+///         ``"duplicate"``.
+///     score (SupportScore): Score of the refined shape, or of the initial circle
+///         if refinement failed.
+#[pyclass(name = "RejectedProposal")]
+pub struct PyRejectedProposal {
+    inner: radsym::diagnostics::RejectedProposal,
+}
+
+#[pymethods]
+impl PyRejectedProposal {
+    /// The rejected proposal.
+    #[getter]
+    fn proposal(&self) -> PyProposal {
+        PyProposal {
+            inner: self.inner.proposal.clone(),
+        }
+    }
+
+    /// Why the proposal was rejected.
+    #[getter]
+    fn reason(&self) -> &'static str {
+        match self.inner.reason {
+            radsym::diagnostics::RejectionReason::Degenerate => "degenerate",
+            radsym::diagnostics::RejectionReason::LowScore => "low_score",
+            radsym::diagnostics::RejectionReason::RefinementFailed => "refinement_failed",
+            radsym::diagnostics::RejectionReason::Duplicate => "duplicate",
+            _ => "unknown",
+        }
+    }
+
+    /// Score of the refined shape, or of the initial circle if refinement failed.
+    #[getter]
+    fn score(&self) -> PySupportScore {
+        PySupportScore {
+            inner: self.inner.score,
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        let position = self.inner.proposal.seed.position;
+        format!(
+            "RejectedProposal(position=({:.1}, {:.1}), reason='{}', score={:.3})",
+            position.x,
+            position.y,
+            self.reason(),
+            self.inner.score.total,
+        )
+    }
+}
+
+/// How a detection run came to its result.
+///
+/// With a region of interest, positions and the response map are relative to it.
+///
+/// Attributes:
+///     response (ResponseMap): The voting result.
+///     proposals (list[Proposal]): All proposals, with the radius found for each.
+///     rejected (list[RejectedProposal]): Proposals that were not detected.
+///     scores (list[SupportScore]): Score of each detection, in the same order.
+#[pyclass(name = "DetectionDiagnostics")]
+pub struct PyDetectionDiagnostics {
+    response: Py<PyResponseMap>,
+    proposals: Vec<radsym::Proposal>,
+    rejected: Vec<radsym::diagnostics::RejectedProposal>,
+    scores: Vec<radsym::support::score::SupportScoreBreakdown>,
+}
+
+impl PyDetectionDiagnostics {
+    pub fn new(py: Python<'_>, inner: radsym::diagnostics::DetectionDiagnostics) -> PyResult<Self> {
+        let response = PyResponseMap {
+            inner: inner.response,
+        };
+        Ok(Self {
+            response: Py::new(py, response)?,
+            proposals: inner.proposals,
+            rejected: inner.rejected,
+            scores: inner.score_breakdowns,
+        })
+    }
+}
+
+#[pymethods]
+impl PyDetectionDiagnostics {
+    /// The voting result.
+    #[getter]
+    fn response(&self, py: Python<'_>) -> Py<PyResponseMap> {
+        self.response.clone_ref(py)
+    }
+
+    /// All proposals, with the radius found for each.
+    #[getter]
+    fn proposals(&self) -> Vec<PyProposal> {
+        let wrap = |inner| PyProposal { inner };
+        self.proposals.iter().cloned().map(wrap).collect()
+    }
+
+    /// Proposals that were not detected.
+    #[getter]
+    fn rejected(&self) -> Vec<PyRejectedProposal> {
+        let wrap = |inner| PyRejectedProposal { inner };
+        self.rejected.iter().cloned().map(wrap).collect()
+    }
+
+    /// Score of each detection, in the same order.
+    #[getter]
+    fn scores(&self) -> Vec<PySupportScore> {
+        let wrap = |inner| PySupportScore { inner };
+        self.scores.iter().cloned().map(wrap).collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "DetectionDiagnostics(proposals={}, rejected={}, detections={})",
+            self.proposals.len(),
+            self.rejected.len(),
+            self.scores.len(),
+        )
+    }
+}
+
 use pyo3::prelude::*;
 
 use crate::convert::status_to_str;
-use crate::types::{PyCircle, PyEllipse};
+use crate::types::{PyCircle, PyEllipse, PyResponseMap};

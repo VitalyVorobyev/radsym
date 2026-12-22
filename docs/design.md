@@ -84,7 +84,8 @@ Two accumulators per radius:
 - `O_n` — orientation projection (consistency of voting direction)
 - `M_n` — magnitude projection (strength of evidence)
 
-Combined as `F_n = |O_n|^alpha * M_n`, smoothed, summed across radii.
+Combined as `F_n = |O_n|^alpha * M_n`, smoothed with a Gaussian of height 1, summed
+across radii.
 Polarity-selective (bright-on-dark, dark-on-bright, or both).
 
 ### RSD — Radial Symmetry Detector

@@ -7,20 +7,16 @@ test suite.
 
 ## 1. Throughput
 
-1. Parallel, allocation-free scoring and refinement. They take 42 of the 56 ms of
-   the ring-grid row on the performance page.
-2. Reusable-buffer detector for video and line-scan input.
+1. Reusable-buffer detector for video and line-scan input.
 
 ## 2. Reach
 
-1. Browser: `detect_ellipses` and uncertainties.
-2. Python: `.pyi` stubs with `py.typed`, and the diagnostics channel.
-3. Search over an unknown radius range through the pyramid.
-4. Property tests for determinism and translation invariance.
-5. Boolean region masks in addition to the rectangular ROI.
+1. Boolean region masks in addition to the rectangular ROI.
 
 ## Not planned
 
+Radius search through the pyramid: for separate targets, a single run with radii 15%
+apart covers 5 to 100 px (`one_disc_is_found_over_a_wide_range_of_radii`).
 GST (Reisfeld 1995) and iterative voting (Parvin 2007): no use case needs them.
 Fused FRST as the pipeline default: its proposals differ too much from the
 unfused ones (see [voting performance](development/voting-performance.md)).

@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "radii": {
-      "description": "Candidate FRST voting radii, in pixels; at least one, each at least 1.\n\nThe single source of truth for the radii the pipeline votes over:\n`advanced.frst` carries no radii of its own (`detect_circles` combines\nthe two to build the working FRST config).",
+      "description": "Candidate FRST voting radii, in pixels; at least one, each at least 1.\n\nFor separate targets of unknown size, radii about 15% apart cover a wide\nrange. A dense pattern needs a narrow one.\n\nThe single source of truth for the radii the pipeline votes over:\n`advanced.frst` carries no radii of its own (`detect_circles` combines\nthe two to build the working FRST config).",
       "type": "array",
       "items": {
         "type": "integer",

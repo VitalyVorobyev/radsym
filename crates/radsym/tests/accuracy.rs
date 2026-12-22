@@ -521,3 +521,92 @@ fn tilted_circles_are_detected_as_ellipses() {
         }
     }
 }
+
+/// The radius of a target need not be known: radii 15% apart cover any range.
+/// Radii without a target must not hide the one that has one.
+#[test]
+fn one_disc_is_found_over_a_wide_range_of_radii() {
+    for proposer in [Proposer::Frst, Proposer::Rsd] {
+        for noise in [0.0, 3.0, 10.0] {
+            for i in 0..15 {
+                let radius = 7.0 + 6.0 * i as f32;
+                let scene = Scene::new(260, 260).disc(130.4, 128.7, radius, 180.0);
+                assert_wide_search_finds(&scene, noise, i + 1, proposer, &[(130.4, 128.7, radius)]);
+            }
+        }
+    }
+}
+
+/// Targets of very different size do not hide each other either.
+#[test]
+fn discs_of_all_sizes_are_found_together() {
+    let discs = [
+        (42.3, 41.1, 6.2),
+        (112.6, 52.4, 12.1),
+        (203.2, 72.9, 23.4),
+        (101.8, 232.5, 49.3),
+        (351.4, 302.2, 88.7),
+    ];
+    let mut scene = Scene::new(500, 460);
+    for (x, y, r) in discs {
+        scene = scene.disc(x, y, r, 180.0);
+    }
+    for proposer in [Proposer::Frst, Proposer::Rsd] {
+        for noise in [3.0, 10.0] {
+            assert_wide_search_finds(&scene, noise, 5, proposer, &discs);
+        }
+    }
+}
+
+/// Detect with radii 15% apart from 5 to 100 px, and check every target.
+fn assert_wide_search_finds(
+    scene: &Scene,
+    noise: f32,
+    seed: u32,
+    proposer: Proposer,
+    targets: &[(f32, f32, f32)],
+) {
+    let mut radii = vec![5u32];
+    while let Some(&last) = radii.last().filter(|&&r| r < 100) {
+        radii.push((last as f32 * 1.15).ceil() as u32);
+    }
+    let data = scene.render(noise, seed);
+    let (w, h) = (scene.w, scene.h);
+    let image = ImageView::from_slice(&data, w, h).unwrap();
+    let config = DetectCirclesConfig::for_radii(radii)
+        .polarity(Polarity::Bright)
+        .proposer(proposer);
+    let found = detect_circles(&image, &config).unwrap();
+    for &(x, y, r) in targets {
+        assert!(
+            found
+                .iter()
+                .any(|d| dist(d.hypothesis.center, x, y) < 0.3
+                    && (d.hypothesis.radius - r).abs() < 0.3),
+            "{proposer:?}, noise {noise}: ({x}, {y}, {r}) not in {found:?}"
+        );
+    }
+}
+
+/// Whatever ends the iterations, a circle that is reported has been fitted to an
+/// edge, which gives it an uncertainty.
+#[test]
+fn circles_without_an_edge_are_failures() {
+    let data = Scene::new(240, 240)
+        .disc(120.4, 118.7, 84.5, 180.0)
+        .render(3.0, 1);
+    let gradient = sobel_gradient(&ImageView::from_slice(&data, 240, 240).unwrap()).unwrap();
+    for start in (30..=110).step_by(4) {
+        for max_iterations in [1, 2, 10] {
+            let mut config = CircleRefineConfig::default();
+            config.max_iterations = max_iterations;
+            let initial = Circle::new(PixelCoord::new(122.0, 118.0), start as f32);
+            let result = refine_circle(&gradient, &initial, &config).unwrap();
+            let failed = matches!(
+                result.status,
+                RefinementStatus::Degenerate | RefinementStatus::OutOfBounds
+            );
+            assert_eq!(result.uncertainty.is_none(), failed, "{result:?}");
+        }
+    }
+}

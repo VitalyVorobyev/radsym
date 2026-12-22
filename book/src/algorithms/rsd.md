@@ -42,6 +42,9 @@ and the multi-radius response is the sum over all tested radii:
 
 $$S = \sum_{n \in \mathcal{N}} S_n.$$
 
+As in FRST the kernel has height 1. Each $M_n$ is also divided by $n$, because a
+larger circle casts more votes. A full circle then has the same peak at every radius.
+
 ### Computational advantage
 
 Per radius, FRST performs three operations per voting pixel (orientation

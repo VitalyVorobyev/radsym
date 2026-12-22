@@ -32,7 +32,7 @@ Add to `Cargo.toml`:
 
 ```toml
 [dependencies]
-radsym = "0.6"
+radsym = "0.7"
 ```
 
 Detect circles in an image with the one-call pipeline:

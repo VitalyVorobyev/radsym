@@ -37,6 +37,8 @@ maturin develop --release --manifest-path crates/radsym-py/Cargo.toml
   the `total` only, not a structured object.
 - `Detection` and the refinement results have an `uncertainty` with
   `center_covariance`, `center_sigma` and `radius_sigma` in pixels.
+- `detect_circles_with_diagnostics` and `detect_ellipses_with_diagnostics` also return
+  the response map, all proposals, and why each rejected one was rejected.
 
 ## Examples
 

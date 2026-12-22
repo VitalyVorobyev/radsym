@@ -8,9 +8,10 @@ use wasm_bindgen::prelude::*;
 
 use radsym::diagnostics::{Colormap, response_heatmap};
 use radsym::{
-    DetectCirclesConfig, FrstConfig, GradientOperator, ImageView, Polarity, Proposer,
-    RefinementStatus, RsdConfig, compute_gradient, detect_circles, detect_circles_with_diagnostics,
-    extract_proposals, frst_response, frst_response_fused, rsd_response, rsd_response_fused,
+    DetectCirclesConfig, DetectEllipsesConfig, FrstConfig, GradientOperator, ImageView, Polarity,
+    Proposer, RefinementStatus, RsdConfig, Uncertainty, compute_gradient, detect_circles,
+    detect_circles_with_diagnostics, detect_ellipses, extract_proposals, frst_response,
+    frst_response_fused, rsd_response, rsd_response_fused,
 };
 
 // ---------------------------------------------------------------------------
@@ -60,7 +61,8 @@ fn rgba_to_gray(rgba: &[u8], w: usize, h: usize, buf: &mut Vec<u8>) -> Result<()
     buf.resize(w * h, 0);
     let (pixels, _) = rgba.as_chunks::<4>();
     for (dst, &[r, g, b, _]) in buf.iter_mut().zip(pixels) {
-        *dst = (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) as u8;
+        let luma = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+        *dst = luma.round() as u8;
     }
     Ok(())
 }
@@ -118,8 +120,9 @@ pub fn default_config_json() -> Result<String, JsValue> {
 /// | Method | Type | Stride | Fields |
 /// |--------|------|--------|--------|
 /// | `detect_circles` | `Float32Array` | 4 | `[x, y, radius, score, ...]` |
-/// | `detect_circles_detailed` | `Float32Array` | 8 | `[x, y, r, score, ringness, coverage, degen, status, ...]` |
-/// | `detect_circles_detailed_with` | `Float32Array` | 8 | same layout, for a chosen proposer |
+/// | `detect_circles_detailed` | `Float32Array` | 9 | `[x, y, r, score, ringness, coverage, status, center_sigma, radius_sigma, ...]` |
+/// | `detect_circles_detailed_with` | `Float32Array` | 9 | same layout, for a chosen proposer |
+/// | `detect_ellipses` | `Float32Array` | 8 | `[x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]` |
 /// | `frst_response` | `Float32Array` | 1 | row-major response values |
 /// | `rsd_response` | `Float32Array` | 1 | row-major response values |
 /// | `response_heatmap` | `Uint8Array` | 4 | RGBA pixels, row-major |
@@ -208,11 +211,13 @@ impl RadSymProcessor {
 
     /// Run the full detection pipeline, returning detailed per-detection info.
     ///
-    /// Returns a `Float32Array` with stride 8:
-    /// `[x, y, radius, total_score, ringness, angular_coverage, is_degenerate, status, ...]`
+    /// Returns a `Float32Array` with stride 9:
+    /// `[x, y, radius, total_score, ringness, angular_coverage, status,
+    /// center_sigma, radius_sigma, ...]`
     ///
-    /// - `is_degenerate` is always `0.0`: degenerate candidates are not reported.
     /// - `status`: `0.0` = Converged, `1.0` = MaxIterations.
+    /// - `center_sigma` and `radius_sigma` are the estimated errors in pixels, `NaN`
+    ///   if unknown.
     pub fn detect_circles_detailed(
         &mut self,
         pixels: &[u8],
@@ -240,6 +245,42 @@ impl RadSymProcessor {
         rgba_to_gray(pixels, width, height, &mut self.gray_buf)?;
         let view = ImageView::from_slice(&self.gray_buf, width, height).map_err(to_js_err)?;
         let flat = detect_detailed(&view, &config).map_err(to_js_err)?;
+        Ok(js_sys::Float32Array::from(&flat[..]))
+    }
+
+    /// Detect ellipses, such as circles seen at an angle.
+    ///
+    /// Uses the same configuration as [`detect_circles`](Self::detect_circles),
+    /// with `radii` as the mean radii; its circle refinement settings are not
+    /// used. `max_axis_ratio` limits how elongated the ellipses may be (default 2.5).
+    ///
+    /// Returns a `Float32Array` with stride 8:
+    /// `[x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]`.
+    /// The angle of the major axis is in radians. The last two are the estimated
+    /// errors of the center (per axis) and the mean radius in pixels, `NaN` if
+    /// unknown.
+    pub fn detect_ellipses(
+        &mut self,
+        pixels: &[u8],
+        width: usize,
+        height: usize,
+        max_axis_ratio: Option<f32>,
+    ) -> Result<js_sys::Float32Array, JsValue> {
+        let mut config = DetectEllipsesConfig::from(self.config.clone());
+        if let Some(ratio) = max_axis_ratio {
+            config.refinement.max_axis_ratio = ratio;
+        }
+        rgba_to_gray(pixels, width, height, &mut self.gray_buf)?;
+        let view = ImageView::from_slice(&self.gray_buf, width, height).map_err(to_js_err)?;
+        let detections = detect_ellipses(&view, &config).map_err(to_js_err)?;
+
+        let mut flat = Vec::with_capacity(detections.len() * 8);
+        for d in &detections {
+            let e = &d.hypothesis;
+            let (center_sigma, radius_sigma) = sigmas(d.uncertainty);
+            flat.extend([e.center.x, e.center.y, e.semi_major, e.semi_minor, e.angle]);
+            flat.extend([d.score.total, center_sigma, radius_sigma]);
+        }
         Ok(js_sys::Float32Array::from(&flat[..]))
     }
 
@@ -612,6 +653,11 @@ fn parse_proposer(name: &str) -> Result<Proposer, JsValue> {
     }
 }
 
+/// Center and radius sigma, `NaN` if unknown.
+fn sigmas(uncertainty: Option<Uncertainty>) -> (f32, f32) {
+    uncertainty.map_or((f32::NAN, f32::NAN), |u| (u.center_sigma(), u.radius_sigma))
+}
+
 /// Run the pipeline and pack the detections into the stride-8 layout of
 /// `detect_circles_detailed`.
 fn detect_detailed(
@@ -623,6 +669,7 @@ fn detect_detailed(
         .iter()
         .zip(&diagnostics.score_breakdowns)
         .flat_map(|(d, breakdown)| {
+            let (center_sigma, radius_sigma) = sigmas(d.uncertainty);
             [
                 d.hypothesis.center.x,
                 d.hypothesis.center.y,
@@ -630,8 +677,9 @@ fn detect_detailed(
                 d.score.total,
                 breakdown.ringness,
                 breakdown.angular_coverage,
-                f32::from(u8::from(breakdown.is_degenerate)),
                 status_code(d.status),
+                center_sigma,
+                radius_sigma,
             ]
         })
         .collect())
@@ -655,6 +703,15 @@ mod tests {
     //! helpers they wrap are.
 
     use super::*;
+
+    /// Truncation would lower some gray levels by one.
+    #[test]
+    fn gray_pixels_keep_their_value() {
+        let rgba: Vec<u8> = (0..=255).flat_map(|v| [v, v, v, 255]).collect();
+        let mut gray = Vec::new();
+        rgba_to_gray(&rgba, 256, 1, &mut gray).unwrap();
+        assert_eq!(gray, (0..=255).collect::<Vec<u8>>());
+    }
 
     const PROPOSERS: [Proposer; 4] = [
         Proposer::Frst,
@@ -684,7 +741,7 @@ mod tests {
         let image = ImageView::from_slice(&data, 160, 100).unwrap();
         let config = DetectCirclesConfig::for_radii([9, 10, 11]).polarity(Polarity::Bright);
         let near = |flat: &[f32], x: f32, y: f32| {
-            flat.chunks(8)
+            flat.chunks(9)
                 .any(|d| (d[0] - x).hypot(d[1] - y) < 0.5 && (d[2] - 10.0).abs() < 0.5)
         };
         for proposer in PROPOSERS {
@@ -697,7 +754,7 @@ mod tests {
             let some = detect_detailed(&image, &cropped.proposer(proposer)).unwrap();
             assert!(near(&some, 120.0, 60.0), "{proposer:?}: {some:?}");
             assert!(
-                some.chunks(8).all(|d| d[0] >= 80.0),
+                some.chunks(9).all(|d| d[0] >= 80.0),
                 "{proposer:?}: {some:?}"
             );
         }
