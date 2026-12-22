@@ -14,7 +14,7 @@ test suite.
 ## 2. Reach
 
 1. Browser: `detect_ellipses` and uncertainties.
-2. Python: `.pyi` stubs with `py.typed`, and the diagnostics channel.
+2. Python: the diagnostics channel.
 3. Search over an unknown radius range through the pyramid.
 4. Property tests for determinism and translation invariance.
 5. Boolean region masks in addition to the rectangular ROI.

@@ -32,6 +32,7 @@ is about ten times as accurate for ellipses.
   one-call pipeline, in Rust, Python and JavaScript, all with ROI support.
 - `detect_ellipses`, in Rust and Python: the one-call pipeline for circles seen at an
   angle.
+- Type stubs for the Python package.
 - `validate()` on every config. NaN and unbounded counts are errors.
 - `AffineFrstConfig::polarity` and `AffineMap::ellipse`.
 - `Uncertainty` (covariance of the center, sigma of the radius) on refinement
