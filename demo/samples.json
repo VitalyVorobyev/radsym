@@ -73,7 +73,7 @@
       "id": "perspective-ellipses",
       "label": "Perspective ellipses",
       "file": "samples/perspective-ellipses.png",
-      "caption": "Circles seen at an angle are ellipses. Switch the shape to circles: the scores drop with the tilt, and the most tilted one is missed.",
+      "caption": "Circles seen at an angle are ellipses. The most tilted one, 2.4 times as long as wide, is missed. Switch the shape to circles to see the scores drop with the tilt.",
       "params": {"shape":"ellipse","algorithm":"frst","radii":[14,17,20,23,26],"polarity":"bright","radiusHint":20,"minScore":0.4,"nmsRadius":16},
       "groundTruth": [
         { "x": 70.0, "y": 90.0, "r": 20.0, "b": 19.0, "angle": 0.05 },

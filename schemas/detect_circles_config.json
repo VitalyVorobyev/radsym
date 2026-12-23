@@ -122,17 +122,17 @@
       "description": "Voting algorithm that `detect_circles` uses to propose centers.",
       "oneOf": [
         {
-          "description": "",
+          "description": "`frst_response`: the most selective, and the default.",
           "type": "string",
           "const": "frst"
         },
         {
-          "description": "`alpha`.",
+          "description": "`rsd_response`: magnitude votes only; ignores\n`alpha`.",
           "type": "string",
           "const": "rsd"
         },
         {
-          "description": "`alpha`.",
+          "description": "`rsd_response_fused`: faster, but its peaks can lie elsewhere; ignores\n`alpha`.",
           "type": "string",
           "const": "rsd_fused"
         }

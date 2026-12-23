@@ -12,6 +12,10 @@ test suite.
 ## 2. Reach
 
 1. Boolean region masks in addition to the rectangular ROI.
+2. Elongated targets in `detect_ellipses`. The radius measured for a proposal is close
+   to the minor axis when the axis ratio exceeds about 2.2, and refinement fails from
+   there. From the mean radius it succeeds: the most tilted ellipse of the demo sample
+   `perspective-ellipses` (26 by 11 px) is an example.
 
 ## Not planned
 

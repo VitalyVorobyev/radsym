@@ -257,7 +257,7 @@ fn main() {
         manifest.push(Sample {
             id: "perspective-ellipses",
             label: "Perspective ellipses",
-            caption: "Circles seen at an angle are ellipses. Switch the shape to circles: the scores drop with the tilt, and the most tilted one is missed.",
+            caption: "Circles seen at an angle are ellipses. The most tilted one, 2.4 times as long as wide, is missed. Switch the shape to circles to see the scores drop with the tilt.",
             params: r#""shape":"ellipse","algorithm":"frst","radii":[14,17,20,23,26],"polarity":"bright","radiusHint":20,"minScore":0.4,"nmsRadius":16"#,
             gt,
         });
