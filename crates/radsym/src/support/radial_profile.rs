@@ -28,7 +28,6 @@ pub(crate) fn peak_radius(
     polarity: Polarity,
     angular_samples: usize,
 ) -> Option<Scalar> {
-    let (gx, gy) = (gradient.gx(), gradient.gy());
     let intervals = ((outer - inner) / MAX_STEP).ceil();
     if !intervals.is_finite() || intervals < 2.0 {
         return None;
@@ -43,7 +42,7 @@ pub(crate) fn peak_radius(
         for (ri, sum) in profile.iter_mut().enumerate() {
             let r = inner + ri as Scalar * step;
             let (x, y) = (center.x + r * cos_t, center.y + r * sin_t);
-            if let (Some(dx), Some(dy)) = (gx.sample(x, y), gy.sample(x, y)) {
+            if let Some((dx, dy)) = gradient.sample(x, y) {
                 *sum += dx * cos_t + dy * sin_t;
             }
         }

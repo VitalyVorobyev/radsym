@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 
 use crate::core::coords::PixelCoord;
-use crate::core::image_view::ImageView;
+use crate::core::gradient::GradientField;
 use crate::core::scalar::Scalar;
 
 pub(super) const DEFAULT_MAX_EDGE_CANDIDATES: usize = 3;
@@ -15,16 +15,6 @@ enum EnvelopeSelector {
     Outer,
     SecondOuter,
     Median,
-}
-
-#[inline]
-fn sample_gradient(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
-    x: Scalar,
-    y: Scalar,
-) -> Option<(Scalar, Scalar)> {
-    Some((gx_view.sample(x, y)?, gy_view.sample(x, y)?))
 }
 
 pub(super) fn clamp_center_shift(
@@ -167,8 +157,7 @@ pub(super) fn select_peak_indices(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn edge_candidates_along_ray<T, F>(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
+    gradient: &GradientField,
     origin: PixelCoord,
     dir_x: Scalar,
     dir_y: Scalar,
@@ -198,24 +187,23 @@ where
         }
         let x = origin.x + dir_x * offset;
         let y = origin.y + dir_y * offset;
-        let (score, signed_projection) =
-            if let Some((gx, gy)) = sample_gradient(gx_view, gy_view, x, y) {
-                let signed_projection = gx * dir_x + gy * dir_y;
-                let projected = if expected_sign.abs() > 0.5 {
-                    (expected_sign * signed_projection).max(0.0)
-                } else {
-                    signed_projection.abs()
-                };
-                let score = if bias_sigma > 1e-6 {
-                    let z = (offset - bias_center) / bias_sigma;
-                    projected * (-0.5 * z * z).exp()
-                } else {
-                    projected
-                };
-                (score, signed_projection)
+        let (score, signed_projection) = if let Some((gx, gy)) = gradient.sample(x, y) {
+            let signed_projection = gx * dir_x + gy * dir_y;
+            let projected = if expected_sign.abs() > 0.5 {
+                (expected_sign * signed_projection).max(0.0)
             } else {
-                (0.0, 0.0)
+                signed_projection.abs()
             };
+            let score = if bias_sigma > 1e-6 {
+                let z = (offset - bias_center) / bias_sigma;
+                projected * (-0.5 * z * z).exp()
+            } else {
+                projected
+            };
+            (score, signed_projection)
+        } else {
+            (0.0, 0.0)
+        };
         offsets.push(offset);
         scores.push(score);
         signed_projections.push(signed_projection);

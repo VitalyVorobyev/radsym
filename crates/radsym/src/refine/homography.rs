@@ -229,8 +229,6 @@ fn collect_radial_candidates(
     config: &HomographyEllipseRefineConfig,
     expected_sign: Scalar,
 ) -> Vec<Vec<ImageObservation>> {
-    let gx_view = gradient.gx();
-    let gy_view = gradient.gy();
     let ray_count = config.advanced.ray_count;
     let start = config.advanced.radial_search_inner * radius;
     let stop = config.advanced.radial_search_outer * radius;
@@ -242,8 +240,7 @@ fn collect_radial_candidates(
         let dir_x = theta.cos();
         let dir_y = theta.sin();
         *slot = edge_candidates_along_ray(
-            gx_view,
-            gy_view,
+            gradient,
             center,
             dir_x,
             dir_y,
@@ -280,8 +277,6 @@ fn collect_normal_candidates(
     config: &HomographyEllipseRefineConfig,
     expected_sign: Scalar,
 ) -> Vec<Vec<ImageObservation>> {
-    let gx_view = gradient.gx();
-    let gy_view = gradient.gy();
     let ray_count = config.advanced.ray_count;
     let cos_a = image_ellipse.angle.cos();
     let sin_a = image_ellipse.angle.sin();
@@ -308,8 +303,7 @@ fn collect_normal_candidates(
         let dir_x = (nx_local * cos_a - ny_local * sin_a) / n_mag;
         let dir_y = (nx_local * sin_a + ny_local * cos_a) / n_mag;
         *slot = edge_candidates_along_ray(
-            gx_view,
-            gy_view,
+            gradient,
             base,
             dir_x,
             dir_y,

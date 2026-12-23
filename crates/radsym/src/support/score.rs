@@ -154,12 +154,11 @@ fn score_contour(
         return SupportScoreBreakdown::DEGENERATE;
     }
 
-    let (gx, gy) = (gradient.gx(), gradient.gy());
     // Signed normal component and magnitude of the gradient at `offset`.
     let sample = |(p, n): &(PixelCoord, Vector2<Scalar>), offset: Scalar| {
         let (x, y) = (p.x + offset * n.x, p.y + offset * n.y);
-        match (gx.sample(x, y), gy.sample(x, y)) {
-            (Some(dx), Some(dy)) => (dx * n.x + dy * n.y, dx.hypot(dy)),
+        match gradient.sample(x, y) {
+            Some((dx, dy)) => (dx * n.x + dy * n.y, dx.hypot(dy)),
             _ => (0.0, 0.0),
         }
     };

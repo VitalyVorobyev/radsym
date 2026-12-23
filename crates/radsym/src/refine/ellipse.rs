@@ -21,7 +21,6 @@ use crate::core::coords::PixelCoord;
 use crate::core::error::Result;
 use crate::core::geometry::Ellipse;
 use crate::core::gradient::GradientField;
-use crate::core::image_view::ImageView;
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 
@@ -209,8 +208,7 @@ fn observation_residual(ellipse: &Ellipse, observation: &EdgeObservation) -> Opt
 }
 
 fn collect_radial_candidates(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
+    gradient: &GradientField,
     center: PixelCoord,
     seed_radius: Scalar,
     config: &EllipseRefineConfig,
@@ -227,8 +225,7 @@ fn collect_radial_candidates(
         let dir_x = theta.cos();
         let dir_y = theta.sin();
         *slot = edge_candidates_along_ray(
-            gx_view,
-            gy_view,
+            gradient,
             center,
             dir_x,
             dir_y,
@@ -257,8 +254,7 @@ fn collect_radial_candidates(
 }
 
 fn collect_normal_candidates(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
+    gradient: &GradientField,
     ellipse: &Ellipse,
     config: &EllipseRefineConfig,
     expected_sign: Scalar,
@@ -291,8 +287,7 @@ fn collect_normal_candidates(
         let dir_y = (nx_local * sin_a + ny_local * cos_a) / n_mag;
 
         *slot = edge_candidates_along_ray(
-            gx_view,
-            gy_view,
+            gradient,
             base,
             dir_x,
             dir_y,
@@ -454,8 +449,6 @@ pub(crate) fn refine_ellipse_with_polarity(
     let seed_center = initial.center;
     let width = gradient.width();
     let height = gradient.height();
-    let gx_view = gradient.gx();
-    let gy_view = gradient.gy();
     let min_count = min_inlier_count(config.advanced.ray_count);
 
     let radial_center =
@@ -475,8 +468,7 @@ pub(crate) fn refine_ellipse_with_polarity(
         Polarity::Both => 0.0,
     };
     let radial_candidates = collect_radial_candidates(
-        gx_view,
-        gy_view,
+        gradient,
         stabilized_center,
         seed_radius,
         config,
@@ -546,16 +538,11 @@ pub(crate) fn refine_ellipse_with_polarity(
 
     for _ in 0..config.max_iterations.saturating_sub(1) {
         let mut normal_candidates =
-            collect_normal_candidates(gx_view, gy_view, &fit.fit.ellipse, config, expected_sign);
+            collect_normal_candidates(gradient, &fit.fit.ellipse, config, expected_sign);
         let mut observations = select_observations_by_ellipse(&normal_candidates, &fit.fit.ellipse);
         if observations.len() < min_count && expected_sign.abs() > 0.5 {
-            normal_candidates = collect_normal_candidates(
-                gx_view,
-                gy_view,
-                &fit.fit.ellipse,
-                config,
-                required_sign,
-            );
+            normal_candidates =
+                collect_normal_candidates(gradient, &fit.fit.ellipse, config, required_sign);
             observations = select_observations_by_ellipse(&normal_candidates, &fit.fit.ellipse);
         }
         if observations.len() < min_count {
