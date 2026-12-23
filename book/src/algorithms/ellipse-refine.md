@@ -9,6 +9,11 @@ non-circular edges. Ellipse refinement upgrades a circle seed into a
 five-parameter ellipse (center $c_x, c_y$; semi-axes $a, b$; orientation
 $\theta$) by alternating between edge detection and robust fitting.
 
+![Tilted discs detected as circles and as ellipses](../img/ellipses.png)
+
+*Discs at growing tilt, found by `detect_circles` (left) and `detect_ellipses`
+(right).*
+
 ## Algorithm
 
 ### Parameterization

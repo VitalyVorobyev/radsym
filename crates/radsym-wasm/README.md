@@ -175,9 +175,9 @@ voting algorithm of the detection methods. `response_heatmap` and
 ## Interactive demo
 
 An interactive browser demo is included in the `demo/` directory at the
-repository root. It loads a test image (or your own), lets you adjust all
-detection parameters, and renders four output panels: original image, FRST
-heatmap, gradient magnitude, and detected circles overlay.
+repository root, and [online](https://vitalyvorobyev.github.io/radsym/demo/). It shows
+the gradient, the response, the proposals and the detections while you change the
+parameters.
 
 ### Prerequisites
 
@@ -197,8 +197,7 @@ python3 -m http.server 8080
 open http://localhost:8080/demo/
 ```
 
-The demo loads `testdata/ringgrid.png` by default. Use the file picker to try
-your own images.
+Choose one of the samples or upload your own image.
 
 ## Testing
 

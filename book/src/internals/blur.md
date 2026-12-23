@@ -24,9 +24,8 @@ no-op.
 
 ## Boundary handling
 
-Both paths use **mirror-clamp** boundary extension: samples outside the image
-are reflected back from the nearest edge. This avoids dark halos at image
-borders that would bias peak detection near the edges.
+Both paths repeat the edge pixel: a sample outside the image takes the value of the
+nearest pixel inside. Padding with zeros would darken the response along the border.
 
 ## Usage
 

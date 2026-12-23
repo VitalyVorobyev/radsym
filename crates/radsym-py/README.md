@@ -6,6 +6,23 @@ It exposes the Rust `radsym` algorithms to NumPy-based Python workflows.
 This crate is not meant to be used as a standalone Rust dependency. For Rust
 code, depend on `radsym` directly.
 
+## Quick start
+
+```python
+import numpy as np
+import radsym
+
+y, x = np.mgrid[:96, :96]
+image = np.where((x - 40) ** 2 + (y - 50) ** 2 <= 14**2, 200, 50).astype(np.uint8)
+
+config = radsym.DetectCirclesConfig(radii=[12, 14, 16], polarity="bright")
+for found in radsym.detect_circles(image, config):
+    print(found.hypothesis.center, found.hypothesis.radius, found.score)
+```
+
+See the [guide](https://vitalyvorobyev.github.io/radsym/book/) for the algorithms and
+their configuration.
+
 ## Build the Python extension
 
 From the workspace root:
