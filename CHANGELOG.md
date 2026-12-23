@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+Faster detection with the same results, and one way to do each thing.
+
+### Migration
+
+- **`frst_response_fused` is gone.** Use `rsd_response_fused` with an `RsdConfig`; it
+  returns the same values. Likewise `Proposer::RsdFused` replaces `Proposer::FrstFused`,
+  and `"rsd_fused"` replaces `"frst_fused"` in Python, JavaScript and JSON.
+- **`frst_response_scaled` and `ScaledResponse` are gone.** The responses of different
+  radii are not comparable, so the radius they gave was not reliable. `detect_circles`
+  measures the radius of each target.
+
+### Added
+
+- JSON Schema for the config of `detect_ellipses`, also in the npm package.
+- JavaScript: `set_ellipse_config_json` and `ellipse_config_json` for the ellipse
+  refinement, `set_proposer`, and functions such as `circle_columns` that name the
+  columns of the result arrays.
+- Python: all arguments of all configs can be read back.
+- An ellipse mode in the demo, and figures and a Python and JavaScript chapter in the
+  book.
+
+### Changed
+
+- `detect_circles` and `detect_ellipses` are 1.4 to 1.5 times faster on a noisy
+  800x600 image: non-maximum suppression 13 to 20 times, blur of small radii 2.8 times,
+  ellipse refinement 1.2 times. Results are bit-identical.
+- `overlay_circle` and `overlay_ellipse` draw anti-aliased outlines.
+
+### Fixed
+
+- The performance page reported part of the ellipse refinement as scoring, and drew
+  ellipses whose fit had failed.
+- The JSON Schema had empty or cut descriptions for the `proposer` values.
+
 ## [0.7.1] - 2026-12-22
 
 Packaging and documentation only; the library is the same as 0.7.0.
@@ -783,7 +819,10 @@ Breaking for the `radsym` crate and both binding packages.
 - Zero unsafe code; zero clippy warnings; 138 unit and integration tests.
 - mdBook documentation with full mathematical derivations.
 
-[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.7.1...v0.8.0
+[0.7.1]: https://github.com/VitalyVorobyev/radsym/compare/v0.7.0...v0.7.1
+[0.7.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/VitalyVorobyev/radsym/compare/v0.5.0...v0.5.1

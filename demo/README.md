@@ -1,7 +1,7 @@
 # radsym WASM demo
 
 Interactive browser demo for the [radsym](https://github.com/VitalyVorobyev/radsym)
-radial symmetry detection library. It runs FRST, RSD, and their fused variants
+radial symmetry detection library. It runs FRST, RSD, and fused RSD
 entirely in the browser via WebAssembly — no image ever leaves the device.
 
 `demo/` is the **single canonical source** for the demo. The GitHub Pages copy
