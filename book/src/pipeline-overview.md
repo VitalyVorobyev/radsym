@@ -6,6 +6,12 @@
            └─────────┘   └────────┘   └───────┘
 ```
 
+![Input image, center votes, detected circles](img/pipeline.png)
+
+*Discs and rectangles in noise, the vote map with its peaks marked, and the
+detections. The rectangles collect some votes, but their edges do not score as circles
+(`min_score` is 0.7 here).*
+
 `detect_circles` and `detect_ellipses` run all stages. Each stage is also a public pure function, so
 you can skip, repeat or replace it.
 

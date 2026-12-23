@@ -29,15 +29,15 @@ use std::time::Instant;
 
 use serde::Serialize;
 
-use radsym::diagnostics::{DiagnosticImage, overlay_circle, overlay_ellipse};
+use radsym::diagnostics::{DiagnosticImage, overlay_ellipse};
 use radsym::{
     Circle, CircleDetection, DetectCirclesConfig, Ellipse, EllipseRefineConfig, FrstConfig,
-    Homography, HomographyEllipseRefineConfig, OwnedImage, PixelCoord, Polarity,
-    RadialCenterConfig, RsdConfig, compute_gradient, detect_circles, extract_proposals,
-    frst_response, frst_response_fused, load_grayscale, radial_center_refine_from_gradient,
-    rectified_circle_to_image_ellipse, refine_circle, refine_ellipse, refine_ellipse_homography,
-    rsd_response, rsd_response_fused, save_diagnostic, score_circle_support_detailed,
-    sobel_gradient,
+    Homography, HomographyEllipseRefineConfig, OwnedImage, PixelCoord, RadialCenterConfig,
+    RsdConfig, compute_gradient, detect_circles, detect_circles_with_diagnostics,
+    extract_proposals, frst_response, frst_response_fused, load_grayscale,
+    radial_center_refine_from_gradient, rectified_circle_to_image_ellipse, refine_circle,
+    refine_ellipse, refine_ellipse_homography, rsd_response, rsd_response_fused, save_diagnostic,
+    score_circle_support_detailed, sobel_gradient,
 };
 
 // The publishable surface-hole case reuses the exact pyramid + ellipse pipeline
@@ -50,6 +50,10 @@ mod surf_hole_synthetic;
 // Ring-grid outer+inner ellipse detection, shared with `ringgrid_regression.rs`.
 #[path = "../tests/support/ringgrid_detect.rs"]
 mod ringgrid_detect;
+
+// The disc scene, checked against its ground truth in `tests/accuracy.rs`.
+#[path = "../tests/support/scene.rs"]
+mod scene;
 
 /// Base repeat count reported in `meta.repeats`; sub-megapixel images use this.
 const REPEATS: usize = 50;
@@ -198,6 +202,10 @@ fn time_stages(image: &OwnedImage<u8>, cfg: &DetectCirclesConfig) -> StageTimes 
     let (mut grad, mut vote, mut extract, mut score, mut refine) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
 
+    // The pipeline measures a radius for every proposal, which has no public function
+    // of its own: take the radii from a run. Their cost shows only in the total.
+    let (detections, diagnostics) = detect_circles_with_diagnostics(&view, cfg).unwrap();
+
     for i in 0..(reps + warmup) {
         // Stage 1: gradient (once, reused below).
         let t = Instant::now();
@@ -219,13 +227,15 @@ fn time_stages(image: &OwnedImage<u8>, cfg: &DetectCirclesConfig) -> StageTimes 
         let proposals = extract_proposals(black_box(&response), &cfg.advanced.nms, cfg.polarity);
         let e_ms = t.elapsed().as_secs_f64() * 1e3;
 
-        // Stage 4: refine every proposal. `run_detection` also measures each
-        // proposal's radius here; with one proposal per disk that is microseconds.
+        // Stage 4: refine every proposal.
+        assert_eq!(proposals.len(), diagnostics.proposals.len());
         let t = Instant::now();
-        let refined: Vec<_> = proposals
+        let refined: Vec<_> = diagnostics
+            .proposals
             .iter()
             .filter_map(|proposal| {
-                let circle = Circle::new(proposal.seed.position, cfg.radius_hint);
+                let radius = proposal.scale_hint.unwrap_or(cfg.radius_hint);
+                let circle = Circle::new(proposal.seed.position, radius);
                 refine_circle(black_box(&gradient), &circle, &cfg.advanced.refinement).ok()
             })
             .collect();
@@ -252,7 +262,6 @@ fn time_stages(image: &OwnedImage<u8>, cfg: &DetectCirclesConfig) -> StageTimes 
         }
     }
 
-    let detections = detect_circles(&view, cfg).unwrap();
     let end_to_end_ms = time_call_ms(reps, warmup, || detect_circles(&view, cfg).unwrap());
 
     StageTimes {
@@ -388,28 +397,6 @@ fn meta() -> Meta {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Per-case detection configs (kept consistent with examples/configs/*).
-// ---------------------------------------------------------------------------
-
-fn synthetic_config() -> DetectCirclesConfig {
-    // Single centered radius-12 disk. Two settings make the overlay land exactly
-    // on the disk (verified against ground truth: center (128,128), radius 12):
-    //   * radii bracket the true radius tightly (the wide [8..16] band let
-    //     smoothing bias the winning FRST radius down to ~8);
-    //   * low `smoothing_factor` so per-radius blur (σ = factor·r) does not
-    //     penalise the larger, correct radius and shrink the detection.
-    // `max_detections = 1` keeps only the single real disk.
-    let mut cfg = DetectCirclesConfig::for_radii([10, 11, 12, 13, 14])
-        .polarity(Polarity::Bright)
-        .radius_hint(12.0);
-    cfg.advanced.frst.gradient_threshold = 1.0;
-    cfg.advanced.frst.smoothing_factor = 0.15;
-    cfg.advanced.nms.threshold = 0.01;
-    cfg.advanced.nms.max_detections = 1;
-    cfg
-}
-
 /// Ring-grid outer mean radius (px) and inner/outer radius ratio, measured from
 /// the labelled features in `testdata/ringgrid_features.json`. Used as scale
 /// priors for the RSD + ellipse detection (see [`ringgrid_detect`]).
@@ -468,83 +455,40 @@ const OVERLAY_COLOR: [u8; 4] = [255, 107, 107, 255];
 /// (rose) and inner (blue) contours are distinguishable.
 const INNER_COLOR: [u8; 4] = [120, 200, 255, 255];
 
-/// Nearest-neighbor downsample to at most `max_w` px wide, preserving aspect
-/// ratio. No-op (scale 1.0) if already narrower. Returns (data, w, h, scale).
-fn downsample_gray(data: &[u8], w: usize, h: usize, max_w: usize) -> (Vec<u8>, usize, usize, f32) {
-    if w <= max_w {
-        return (data.to_vec(), w, h, 1.0);
-    }
-    let scale = max_w as f32 / w as f32;
-    let new_w = max_w;
-    let new_h = ((h as f32) * scale).round().max(1.0) as usize;
-    let mut out = vec![0u8; new_w * new_h];
-    for y in 0..new_h {
-        let sy = (((y as f32 + 0.5) / scale) as usize).min(h - 1);
-        for x in 0..new_w {
-            let sx = (((x as f32 + 0.5) / scale) as usize).min(w - 1);
-            out[y * new_w + x] = data[sy * w + sx];
-        }
-    }
-    (out, new_w, new_h, scale)
-}
+/// Color of ellipses that have no ground truth to check them against.
+const UNVERIFIED_COLOR: [u8; 4] = [150, 150, 150, 255];
 
-/// Render a grayscale-with-detection-circles preview PNG (downsampled if
-/// wide) and save it under `img_dir`. Returns the JSON-relative path.
+/// Render a grayscale preview PNG with outlines on top and save it under `img_dir`.
+/// Images wider than [`MAX_PREVIEW_WIDTH`] are reduced by a whole factor. Returns
+/// the JSON-relative path.
 fn save_preview(
-    image: &OwnedImage<u8>,
-    detections: &[CircleDetection],
-    img_dir: &Path,
-    slug: &str,
-) -> Result<String, Box<dyn std::error::Error>> {
-    let (w0, h0) = (image.width(), image.height());
-    let (gray, w, h, scale) = downsample_gray(image.data(), w0, h0, MAX_PREVIEW_WIDTH);
-
-    let mut preview = DiagnosticImage::new(w, h);
-    for y in 0..h {
-        for x in 0..w {
-            let v = gray[y * w + x];
-            preview.set_pixel(x, y, [v, v, v, 255]);
-        }
-    }
-
-    for det in detections {
-        let c = &det.hypothesis;
-        let scaled = Circle::new(
-            PixelCoord::new(c.center.x * scale, c.center.y * scale),
-            c.radius * scale,
-        );
-        overlay_circle(&mut preview, &scaled, OVERLAY_COLOR);
-    }
-
-    std::fs::create_dir_all(img_dir)?;
-    let path = img_dir.join(format!("{slug}.png"));
-    save_diagnostic(&preview, &path)?;
-    Ok(format!("img/{slug}.png"))
-}
-
-/// Render a grayscale preview PNG (downsampled if wide) with a list of coloured
-/// ellipses drawn on top, and save it under `img_dir`. Each ellipse is scaled by
-/// the same preview downscale factor as the pixels, then drawn with its colour.
-fn save_preview_ellipses(
     image: &OwnedImage<u8>,
     ellipses: &[(Ellipse, [u8; 4])],
     img_dir: &Path,
     slug: &str,
 ) -> Result<String, Box<dyn std::error::Error>> {
-    let (w0, h0) = (image.width(), image.height());
-    let (gray, w, h, scale) = downsample_gray(image.data(), w0, h0, MAX_PREVIEW_WIDTH);
-
+    let factor = image.width().div_ceil(MAX_PREVIEW_WIDTH);
+    let (w, h) = (image.width() / factor, image.height() / factor);
     let mut preview = DiagnosticImage::new(w, h);
     for y in 0..h {
         for x in 0..w {
-            let v = gray[y * w + x];
+            let mut sum = 0;
+            for sy in y * factor..(y + 1) * factor {
+                let start = sy * image.width() + x * factor;
+                let row = &image.data()[start..start + factor];
+                sum += row.iter().map(|&v| v as usize).sum::<usize>();
+            }
+            let v = (sum / (factor * factor)) as u8;
             preview.set_pixel(x, y, [v, v, v, 255]);
         }
     }
 
+    // Integer coordinates are pixel centers.
+    let scale = 1.0 / factor as f32;
+    let map = |c: f32| (c + 0.5) * scale - 0.5;
     for (ellipse, color) in ellipses {
         let scaled = Ellipse::new(
-            PixelCoord::new(ellipse.center.x * scale, ellipse.center.y * scale),
+            PixelCoord::new(map(ellipse.center.x), map(ellipse.center.y)),
             ellipse.semi_major * scale,
             ellipse.semi_minor * scale,
             ellipse.angle,
@@ -591,7 +535,7 @@ fn time_surf(
     let (mut grad, mut vote, mut extract, mut score, mut refine) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for i in 0..(reps + warmup) {
-        let d = surf_hole_synthetic::time_multi_once(image, level)?;
+        let d = surf_hole_synthetic::detect_all_ellipses(image, level)?.1;
         if i >= warmup {
             grad.push(d.gradient);
             vote.push(d.voting);
@@ -601,7 +545,7 @@ fn time_surf(
         }
     }
 
-    let detection = surf_hole_synthetic::detect_all_ellipses(image, level)?;
+    let (detection, _) = surf_hole_synthetic::detect_all_ellipses(image, level)?;
     let end_to_end_ms = time_call_ms(reps, warmup, || {
         surf_hole_synthetic::detect_all_ellipses(image, level).unwrap()
     });
@@ -626,7 +570,7 @@ fn time_surf(
 }
 
 /// Time the ring-grid outer+inner ellipse pipeline and collect the outer (rose)
-/// and inner (blue) ellipses for the overlay.
+/// and inner (blue) ellipses for the overlay; rings without a label are grey.
 fn time_ringgrid(
     image: &OwnedImage<u8>,
     outer_hint: f32,
@@ -637,7 +581,7 @@ fn time_ringgrid(
     let (mut grad, mut vote, mut extract, mut score, mut refine) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for i in 0..(reps + warmup) {
-        let d = ringgrid_detect::time_rings_once(image, outer_hint, inner_ratio, max_rings);
+        let (_, d) = ringgrid_detect::detect_rings(image, outer_hint, inner_ratio, max_rings);
         if i >= warmup {
             grad.push(d.gradient);
             vote.push(d.voting);
@@ -647,15 +591,20 @@ fn time_ringgrid(
         }
     }
 
-    let rings = ringgrid_detect::detect_rings_in_image(image, outer_hint, inner_ratio, max_rings);
+    let (rings, _) = ringgrid_detect::detect_rings(image, outer_hint, inner_ratio, max_rings);
+    let labels = ringgrid_detect::labels();
     let end_to_end_ms = time_call_ms(reps, warmup, || {
-        ringgrid_detect::detect_rings_in_image(image, outer_hint, inner_ratio, max_rings)
+        ringgrid_detect::detect_rings(image, outer_hint, inner_ratio, max_rings)
     });
     let mut ellipses = Vec::with_capacity(rings.len() * 2);
     for ring in &rings {
-        ellipses.push((ring.outer, OVERLAY_COLOR));
+        let labelled = labels
+            .iter()
+            .any(|l| l.distance(ring) < ringgrid_detect::MAX_LABEL_DISTANCE);
+        let color = |verified| if labelled { verified } else { UNVERIFIED_COLOR };
+        ellipses.push((ring.outer, color(OVERLAY_COLOR)));
         if let Some(inner) = ring.inner {
-            ellipses.push((inner, INNER_COLOR));
+            ellipses.push((inner, color(INNER_COLOR)));
         }
     }
 
@@ -681,7 +630,7 @@ fn ellipse_row(
 ) -> Result<ImageRow, Box<dyn std::error::Error>> {
     let img = if case.preview {
         img_dir
-            .map(|dir| save_preview_ellipses(&case.image, &t.ellipses, dir, case.slug))
+            .map(|dir| save_preview(&case.image, &t.ellipses, dir, case.slug))
             .transpose()?
     } else {
         None
@@ -724,7 +673,14 @@ fn image_rows(
                     let t = time_stages(&case.image, cfg);
                     let img = if case.preview {
                         img_dir
-                            .map(|dir| save_preview(&case.image, &t.detections, dir, case.slug))
+                            .map(|dir| {
+                                let circles: Vec<_> = t
+                                    .detections
+                                    .iter()
+                                    .map(|d| (d.hypothesis.into(), OVERLAY_COLOR))
+                                    .collect();
+                                save_preview(&case.image, &circles, dir, case.slug)
+                            })
                             .transpose()?
                     } else {
                         None
@@ -962,14 +918,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let cases = vec![
         Case {
-            label: "Synthetic disk 512".to_string(),
-            kind: "synthetic disk".to_string(),
-            file: "synthetic:disk-512".to_string(),
-            slug: "disk-512",
+            label: "Discs of many sizes".to_string(),
+            kind: "synthetic scene".to_string(),
+            file: "synthetic:mixed-scene".to_string(),
+            slug: "mixed-scene",
             preview: true,
-            image: make_fixed_disk(512, 12.0),
-            timing: Timing::Detect(Box::new(synthetic_config())),
-            note: Some("One radius-12 disk through detect_circles. Voting dominates because there is one proposal to refine and score.".to_string()),
+            image: scene::mixed_scene().0,
+            timing: Timing::Detect(Box::new(scene::mixed_scene_config())),
+            note: Some("Discs of radius 7 to 36 px in noise, with rectangles among them, through detect_circles with its default settings. All 12 discs are found and nothing else (tests/accuracy.rs). Measuring the radius of each proposal is part of the total only.".to_string()),
         },
         Case {
             label: "Ring grid".to_string(),
@@ -983,7 +939,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 inner_ratio: RINGGRID_INNER_RATIO,
                 max_rings: 130,
             },
-            note: Some("Each ring's outer (rose) and inner (blue) ellipse via RSD centre voting + local ellipse refinement. Finds all 63 labelled markers, with a mean error of about 0.5 px in the centre and 0.4 px in the axes. Two ellipse fits per ring make refinement the largest stage.".to_string()),
+            note: Some("Outer and inner ellipse of each ring, by RSD voting and two ellipse fits per ring, which take most of the time. Colored rings are checked against labels: all 63 are found. Grey rings have no label.".to_string()),
         },
         Case {
             label: "Surface hole (synthetic)".to_string(),
@@ -995,7 +951,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             timing: Timing::Surf {
                 level: surf_hole_synthetic::DEFAULT_PYRAMID_LEVEL,
             },
-            note: Some("Generated image with a large tilted hole and two smaller ones, detected on a pyramid level and refined as ellipses. tests/perf_export_surf.rs checks the result. The downsampling is part of the gradient bar.".to_string()),
+            note: Some("A large tilted hole and two smaller ones, found on a reduced image and refined in the full one. All three are within half a pixel of the truth (tests/perf_export_surf.rs). Reducing the image is part of the gradient bar.".to_string()),
         },
     ];
 

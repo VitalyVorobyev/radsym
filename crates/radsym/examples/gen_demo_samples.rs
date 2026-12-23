@@ -6,7 +6,7 @@
 //! cargo run -p radsym --example gen_demo_samples --features image-io
 //! ```
 //!
-//! Writes deterministic PNGs plus `samples.json` into `demo/samples/` (resolved
+//! Writes deterministic PNGs into `demo/samples/` and `demo/samples.json` (resolved
 //! relative to the workspace root, not the current directory). The existing
 //! `testdata/ringgrid.png` is copied in as one of the samples.
 //!
@@ -166,8 +166,8 @@ fn main() {
     manifest.push(Sample {
         id: "ringgrid",
         label: "Ring grid",
-        caption: "Real calibration target: a grid of concentric rings. Try Both polarity.",
-        params: r#""algorithm":"frst","radii":[9,11,13,15,17],"polarity":"both","radiusHint":11,"minScore":0.0,"nmsRadius":8"#,
+        caption: "Real calibration target, partly out of focus. The dark outer rings are about 22 px in radius.",
+        params: r#""algorithm":"frst","radii":[20,21,22,23,24,25],"polarity":"dark","radiusHint":22,"nmsRadius":10"#,
         gt: Vec::new(),
     });
 
@@ -184,7 +184,7 @@ fn main() {
             id: "concentric-rings",
             label: "Concentric rings",
             caption: "Four rings sharing one center — pure radial symmetry. Every ring votes for the same point.",
-            params: r#""algorithm":"frst","radii":[22,42,62,82],"polarity":"both","radiusHint":42,"minScore":0.0,"nmsRadius":12"#,
+            params: r#""algorithm":"frst","radii":[22,42,62,82],"polarity":"both","radiusHint":42,"nmsRadius":12"#,
             gt: vec![Gt { x: cx, y: cy, r: 42.0 }],
         });
     }
@@ -211,7 +211,7 @@ fn main() {
             id: "dense-field",
             label: "Dense field",
             caption: "A regular grid of small bright disks. Lower the NMS radius to keep neighbours apart.",
-            params: r#""algorithm":"frst","radii":[6,7,8],"polarity":"bright","radiusHint":7,"minScore":0.0,"nmsRadius":14,"maxDetections":200"#,
+            params: r#""algorithm":"frst","radii":[6,7,8],"polarity":"bright","radiusHint":7,"nmsRadius":14,"maxDetections":200"#,
             gt,
         });
     }
@@ -240,8 +240,8 @@ fn main() {
         manifest.push(Sample {
             id: "perspective-ellipses",
             label: "Perspective ellipses",
-            caption: "Circles under perspective become ellipses. Circle refinement finds the centers but not the true shape — this is where ellipse/homography refinement helps.",
-            params: r#""algorithm":"frst","radii":[11,14,17,20],"polarity":"bright","radiusHint":15,"minScore":0.0,"nmsRadius":16"#,
+            caption: "Tilted circles are ellipses, which a circle matches only in part: the scores drop with the tilt, and the most tilted one is missed. The library also refines ellipses.",
+            params: r#""algorithm":"frst","radii":[14,17,20,23,26],"polarity":"bright","radiusHint":20,"minScore":0.4,"nmsRadius":16"#,
             gt,
         });
     }
@@ -266,7 +266,7 @@ fn main() {
             id: "low-contrast-noisy",
             label: "Low contrast + noise",
             caption: "Faint disks buried in noise. Raise the gradient threshold and smoothing to suppress noise votes.",
-            params: r#""algorithm":"frst","radii":[14,16,18,20,22],"polarity":"bright","radiusHint":18,"minScore":0.0,"gradientThreshold":8.0,"smoothingFactor":1.0,"nmsRadius":16"#,
+            params: r#""algorithm":"frst","radii":[14,16,18,20,22],"polarity":"bright","radiusHint":18,"gradientThreshold":8.0,"smoothingFactor":1.0,"nmsRadius":16"#,
             gt,
         });
     }
@@ -291,7 +291,7 @@ fn main() {
             id: "mixed-radii",
             label: "Mixed radii",
             caption: "Disks from 8px to 30px in one frame. The radii list must span every size you want detected.",
-            params: r#""algorithm":"frst","radii":[8,12,16,20,24,28,30],"polarity":"bright","radiusHint":16,"minScore":0.0,"nmsRadius":18"#,
+            params: r#""algorithm":"frst","radii":[8,12,16,20,24,28,30],"polarity":"bright","radiusHint":16,"nmsRadius":18"#,
             gt,
         });
     }

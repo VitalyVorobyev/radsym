@@ -14,7 +14,8 @@ use radsym::support::score::{
 };
 use radsym::{
     Circle, Ellipse, EllipseRefineAdvanced, EllipseRefineConfig, FrstConfig, OwnedImage,
-    PixelCoord, RadSymError, Result, ScoringConfig, refine_ellipse,
+    PixelCoord, RadSymError, RefinementResult, RefinementStatus, Result, ScoringConfig,
+    refine_ellipse,
 };
 
 pub const DEFAULT_PYRAMID_LEVEL: u8 = 3;
@@ -220,9 +221,7 @@ pub fn detect_case_image(image: &OwnedImage<u8>, level: u8) -> Result<SyntheticS
 }
 
 // ---------------------------------------------------------------------------
-// Shared config builders — single source of truth for the surf-hole pipeline,
-// used by both `detect_case_image`/`rank_candidates` (the CI-tested detection)
-// and `time_case_once` (the perf page's stage timing) so the two never drift.
+// Config builders of `detect_case_image`.
 // ---------------------------------------------------------------------------
 
 fn surf_frst_config(radii: Vec<u32>) -> FrstConfig {
@@ -266,87 +265,15 @@ fn surf_ellipse_refine_config() -> EllipseRefineConfig {
     refine_config
 }
 
-/// Wall-clock cost of each stage of one [`detect_case_image`] pass.
-///
-/// Mirrors the five stage bars the performance page draws for other cases:
-/// gradient (pyramid downsample + Sobel), voting (FRST), extract (NMS), score
-/// (per-proposal radius sweep), and refine (per-candidate ellipse fit).
-#[derive(Clone, Copy, Debug)]
+/// Wall-clock cost of each stage of [`detect_all_ellipses`], for the performance
+/// page. `gradient` includes the pyramid.
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SurfStageDurations {
     pub gradient: Duration,
     pub voting: Duration,
     pub extract: Duration,
     pub score: Duration,
     pub refine: Duration,
-}
-
-/// Run one full [`detect_case_image`]-equivalent pass, timing each stage.
-///
-/// Reproduces the exact stage sequence of [`detect_case_image`] using the same
-/// shared config builders and helpers, so the reported bars stay faithful to the
-/// detection whose ellipse the page overlays. The one-time pyramid downsample is
-/// folded into the `gradient` stage (detection runs on the small working image,
-/// so the stage bars do not sum to a full-resolution `detect_circles` cost).
-pub fn time_case_once(image: &OwnedImage<u8>, level: u8) -> Result<SurfStageDurations> {
-    // Stage 1: pyramid downsample + Sobel gradient on the working image.
-    let t = Instant::now();
-    let pyramid = pyramid_level_owned(&image.view(), level)?;
-    let working_image = pyramid.image();
-    let gradient = sobel_gradient(&working_image)?;
-    let gradient_dur = t.elapsed();
-
-    let working_size = working_image.width().min(working_image.height()) as f32;
-    let radius_hint = (working_size * 0.16).max(14.0);
-    let radii = build_radius_band(radius_hint, 5);
-
-    // Stage 2: FRST voting.
-    let frst_config = surf_frst_config(radii);
-    let t = Instant::now();
-    let response = radsym::frst_response(black_box(&gradient), black_box(&frst_config))?;
-    let voting_dur = t.elapsed();
-
-    // Stage 3: NMS proposal extraction.
-    let nms_config = surf_nms_config(radius_hint);
-    let t = Instant::now();
-    let proposals = extract_proposals(black_box(&response), &nms_config, Polarity::Bright);
-    let extract_dur = t.elapsed();
-
-    if proposals.is_empty() {
-        return Err(RadSymError::DegenerateHypothesis {
-            reason: "no proposals remained after extraction",
-        });
-    }
-
-    // Stage 4: per-proposal radius sweep → ellipse seeds (mirrors rank_candidates).
-    let t = Instant::now();
-    let mut seeds = Vec::with_capacity(proposals.len().min(12));
-    for proposal in proposals.iter().take(12) {
-        let center = proposal.seed.position;
-        let (radius_sweep_radius, _) = sweep_radius_at_center(&gradient, center, radius_hint);
-        let seed_radius = radius_sweep_radius.max(0.8 * radius_hint);
-        seeds.push(Ellipse::new(center, seed_radius, seed_radius, 0.0));
-    }
-    let score_dur = t.elapsed();
-
-    // Stage 5: per-candidate ellipse refinement.
-    let refine_config = surf_ellipse_refine_config();
-    let t = Instant::now();
-    for seed in &seeds {
-        let _ = black_box(refine_ellipse(
-            black_box(&gradient),
-            black_box(seed),
-            &refine_config,
-        ));
-    }
-    let refine_dur = t.elapsed();
-
-    Ok(SurfStageDurations {
-        gradient: gradient_dur,
-        voting: voting_dur,
-        extract: extract_dur,
-        score: score_dur,
-        refine: refine_dur,
-    })
 }
 
 // ---------------------------------------------------------------------------
@@ -425,22 +352,32 @@ fn surf_multi_refine_config() -> EllipseRefineConfig {
     refine_config
 }
 
-/// Detect every elliptical feature (target hole + distractors) in a surf image.
+/// Detect every elliptical feature (target hole + distractors) in a surf image, and
+/// time the stages.
 ///
 /// Runs FRST over a wide radius band on the level-`level` working image, refines
 /// each proposal into an ellipse from several seed radii, keeps well-supported
-/// fits, and deduplicates by full-resolution center. Returns ellipses sorted by
-/// descending support.
-pub fn detect_all_ellipses(image: &OwnedImage<u8>, level: u8) -> Result<SurfMultiDetection> {
-    let pyramid = pyramid_level_owned(&image.view(), level)?;
-    let working_image = pyramid.image();
-    let gradient = sobel_gradient(&working_image)?;
+/// fits, and deduplicates by full-resolution center. Each remaining ellipse is then
+/// refined once more in the full-resolution pixels around it. Returns ellipses
+/// sorted by descending support.
+pub fn detect_all_ellipses(
+    image: &OwnedImage<u8>,
+    level: u8,
+) -> Result<(SurfMultiDetection, SurfStageDurations)> {
+    let mut cost = SurfStageDurations::default();
+    let (pyramid, gradient) = timed(&mut cost.gradient, || -> Result<_> {
+        let pyramid = pyramid_level_owned(&image.view(), level)?;
+        let gradient = sobel_gradient(&pyramid.image())?;
+        Ok((pyramid, gradient))
+    })?;
 
     let frst_config = surf_multi_frst_config();
-    let radii = frst_config.radii.clone();
-    let response = radsym::frst_response(&gradient, &frst_config)?;
-    let proposals = extract_proposals(&response, &surf_multi_nms_config(), Polarity::Bright);
-    let proposal_count = proposals.len();
+    let response = timed(&mut cost.voting, || {
+        radsym::frst_response(&gradient, &frst_config)
+    })?;
+    let proposals = timed(&mut cost.extract, || {
+        extract_proposals(&response, &surf_multi_nms_config(), Polarity::Bright)
+    });
 
     let scoring_config = surf_multi_scoring_config();
     let refine_config = surf_multi_refine_config();
@@ -448,12 +385,15 @@ pub fn detect_all_ellipses(image: &OwnedImage<u8>, level: u8) -> Result<SurfMult
     for proposal in &proposals {
         for &seed_radius in &MULTI_SEED_RADII {
             let seed = Ellipse::new(proposal.seed.position, seed_radius, seed_radius, 0.0);
-            let Ok(refined) = refine_ellipse(&gradient, &seed, &refine_config) else {
+            let refined = timed(&mut cost.refine, || {
+                refine_ellipse(&gradient, &seed, &refine_config)
+            });
+            let Some(working_ellipse) = accepted(refined) else {
                 continue;
             };
-            let working_ellipse = refined.hypothesis;
-            let support =
-                score_ellipse_support_detailed(&gradient, &working_ellipse, &scoring_config);
+            let support = timed(&mut cost.score, || {
+                score_ellipse_support_detailed(&gradient, &working_ellipse, &scoring_config)
+            });
             if support.is_degenerate || support.total <= MULTI_MIN_SUPPORT {
                 continue;
             }
@@ -477,66 +417,75 @@ pub fn detect_all_ellipses(image: &OwnedImage<u8>, level: u8) -> Result<SurfMult
             ellipses.push(candidate);
         }
     }
-
-    Ok(SurfMultiDetection {
-        level,
-        radii,
-        proposal_count,
-        ellipses,
-    })
-}
-
-/// Time the [`detect_all_ellipses`] stages for the performance page (same five
-/// bars as the other cases; the one-time pyramid downsample folds into gradient).
-pub fn time_multi_once(image: &OwnedImage<u8>, level: u8) -> Result<SurfStageDurations> {
-    let t = Instant::now();
-    let pyramid = pyramid_level_owned(&image.view(), level)?;
-    let working_image = pyramid.image();
-    let gradient = sobel_gradient(&working_image)?;
-    let gradient_dur = t.elapsed();
-
-    let frst_config = surf_multi_frst_config();
-    let t = Instant::now();
-    let response = radsym::frst_response(black_box(&gradient), black_box(&frst_config))?;
-    let voting_dur = t.elapsed();
-
-    let t = Instant::now();
-    let proposals = extract_proposals(
-        black_box(&response),
-        &surf_multi_nms_config(),
-        Polarity::Bright,
-    );
-    let extract_dur = t.elapsed();
-
-    let scoring_config = surf_multi_scoring_config();
-    let refine_config = surf_multi_refine_config();
-    let mut refine_dur = Duration::ZERO;
-    let mut score_dur = Duration::ZERO;
-    for proposal in &proposals {
-        for &seed_radius in &MULTI_SEED_RADII {
-            let seed = Ellipse::new(proposal.seed.position, seed_radius, seed_radius, 0.0);
-            let t = Instant::now();
-            let refined = refine_ellipse(black_box(&gradient), black_box(&seed), &refine_config);
-            refine_dur += t.elapsed();
-            if let Ok(refined) = refined {
-                let t = Instant::now();
-                let _ = black_box(score_ellipse_support_detailed(
-                    black_box(&gradient),
-                    black_box(&refined.hypothesis),
-                    &scoring_config,
-                ));
-                score_dur += t.elapsed();
-            }
+    let mut refined = Vec::with_capacity(ellipses.len());
+    for found in ellipses {
+        if let Some(image_ellipse) =
+            refine_at_full_resolution(image, &found.image_ellipse, &refine_config, &mut cost)?
+        {
+            refined.push(SurfEllipse {
+                image_ellipse,
+                ..found
+            });
         }
     }
 
-    Ok(SurfStageDurations {
-        gradient: gradient_dur,
-        voting: voting_dur,
-        extract: extract_dur,
-        score: score_dur,
-        refine: refine_dur,
-    })
+    Ok((
+        SurfMultiDetection {
+            level,
+            radii: frst_config.radii,
+            proposal_count: proposals.len(),
+            ellipses: refined,
+        },
+        cost,
+    ))
+}
+
+/// Refine an ellipse in the image pixels around it.
+fn refine_at_full_resolution(
+    image: &OwnedImage<u8>,
+    ellipse: &Ellipse,
+    config: &EllipseRefineConfig,
+    cost: &mut SurfStageDurations,
+) -> Result<Option<Ellipse>> {
+    let reach = 1.6 * ellipse.semi_major + 8.0;
+    let span = |center: f32, size: usize| {
+        let lo = (center - reach).max(0.0) as usize;
+        (lo, ((center + reach) as usize).min(size) - lo)
+    };
+    let (x, w) = span(ellipse.center.x, image.width());
+    let (y, h) = span(ellipse.center.y, image.height());
+    let gradient = timed(&mut cost.gradient, || {
+        sobel_gradient(&image.view().roi(x, y, w, h)?)
+    })?;
+    let mut seed = *ellipse;
+    seed.center.x -= x as f32;
+    seed.center.y -= y as f32;
+    let refined = timed(&mut cost.refine, || {
+        refine_ellipse(&gradient, &seed, config)
+    });
+    Ok(accepted(refined).map(|mut e| {
+        e.center.x += x as f32;
+        e.center.y += y as f32;
+        e
+    }))
+}
+
+/// The shape of a refinement that ended on an edge.
+fn accepted(refined: Result<RefinementResult<Ellipse>>) -> Option<Ellipse> {
+    let refined = refined.ok()?;
+    let failed = matches!(
+        refined.status,
+        RefinementStatus::Degenerate | RefinementStatus::OutOfBounds
+    );
+    (!failed).then_some(refined.hypothesis)
+}
+
+/// Add the time `f` takes to `total`.
+fn timed<T>(total: &mut Duration, f: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let result = black_box(f());
+    *total += t.elapsed();
+    result
 }
 
 pub fn normalize_ellipse(ellipse: Ellipse) -> Ellipse {

@@ -8,6 +8,17 @@ The crate is CPU-first, deterministic, and composable. You can use proposal
 generation, scoring, and refinement independently instead of committing to a
 single end-to-end pipeline.
 
+**[Guide](https://vitalyvorobyev.github.io/radsym/book/)** ·
+**[Demo in the browser](https://vitalyvorobyev.github.io/radsym/demo/)** ·
+**[Performance](https://vitalyvorobyev.github.io/radsym/performance/)** ·
+**[API](https://docs.rs/radsym)** ·
+**[Python](https://pypi.org/project/radsym/)** ·
+**[JavaScript](https://www.npmjs.com/package/@vitavision/radsym)**
+
+![A noisy image of discs and rectangles, the center votes, and the circles found](https://vitalyvorobyev.github.io/radsym/book/img/pipeline.png)
+
+*Input, center votes with the proposals, and the circles that `detect_circles` returns.*
+
 ## Installation
 
 ```toml
@@ -82,7 +93,8 @@ Most config and result structs are `#[non_exhaustive]`: construct them via
 
 ## Feature flags
 
-- `rayon`: parallel multi-radius proposal computation
+- `rayon`: voting, and in `detect_circles` and `detect_ellipses` also refinement
+  and scoring, on several threads; identical output
 - `image-io`: PNG and JPEG image loading via `image`
 - `affine`: experimental affine-aware extensions
 - `serde`: serialization for configs and results
@@ -96,6 +108,8 @@ Most config and result structs are `#[non_exhaustive]`: construct them via
   targets. Raise `gradient_threshold` to reject them by contrast.
 - **Partly visible circles score low**, about the visible fraction. Lower
   `min_score` (default 0.5) to keep them.
+- **A square scores 0.6 to 0.7 as a circle.** Raise `min_score` if the image has
+  compact shapes that are not round.
 - **Tilted circles are ellipses.** Use `detect_ellipses` for them.
 - **`gradient_threshold` is in input units**, so it depends on bit depth.
 - **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the

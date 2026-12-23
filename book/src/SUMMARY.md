@@ -6,6 +6,7 @@
 
 - [Installation and Quick Start](getting-started.md)
 - [Pipeline Overview](pipeline-overview.md)
+- [Python and JavaScript](bindings.md)
 
 # Algorithms
 

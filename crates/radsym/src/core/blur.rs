@@ -14,9 +14,9 @@ use super::scalar::Scalar;
 
 /// Gaussian blur on an `OwnedImage<f32>`, in-place.
 ///
-/// Uses a 1D Gaussian kernel with `radius = ceil(3 * sigma)` and mirror-clamp
-/// boundary handling for small sigma. For sigma > 2.0, switches to a 3-pass
-/// stacked box blur approximation (O(1) per pixel).
+/// Uses a 1D Gaussian kernel with `radius = ceil(3 * sigma)` for small sigma.
+/// Samples outside the image repeat the edge pixel. For sigma > 2.0, switches to a
+/// 3-pass stacked box blur approximation (O(1) per pixel).
 ///
 /// No-op if `sigma <= 0.5` (kernel radius would be zero).
 ///
@@ -160,7 +160,7 @@ fn box_radii_for_sigma(sigma: Scalar) -> [usize; 3] {
 /// 3-pass stacked box blur approximating Gaussian with standard deviation `sigma`.
 ///
 /// Each box blur pass is O(1) per pixel using running sums, making the total
-/// cost independent of sigma. Mirror-clamp boundary handling.
+/// cost independent of sigma. Repeats the edge pixel outside the image.
 fn stacked_box_blur_inplace(image: &mut OwnedImage<Scalar>, sigma: Scalar, buf: &mut Vec<Scalar>) {
     let w = image.width();
     let h = image.height();
@@ -179,7 +179,7 @@ fn stacked_box_blur_inplace(image: &mut OwnedImage<Scalar>, sigma: Scalar, buf: 
 /// Horizontal box blur pass using running sums. O(1) per pixel.
 ///
 /// Reads from `src`, writes to `dst`. Box radius `r` gives window width `2r+1`.
-/// Uses mirror-clamp boundary handling.
+/// Repeats the edge pixel outside the image.
 fn box_blur_horizontal(src: &[Scalar], dst: &mut [Scalar], w: usize, h: usize, r: usize) {
     let diameter = 2 * r + 1;
     let inv = 1.0 / diameter as Scalar;
@@ -221,7 +221,7 @@ const VSTRIP: usize = 16;
 /// Vertical box blur pass using running sums. O(1) per pixel.
 ///
 /// Reads from `src`, writes to `dst`. Box radius `r` gives window width `2r+1`.
-/// Uses mirror-clamp boundary handling.
+/// Repeats the edge pixel outside the image.
 ///
 /// Columns are processed in [`VSTRIP`]-wide strips so the memory access is
 /// cache-line-contiguous and vectorizable. Each column's running sum is updated
@@ -236,7 +236,6 @@ fn box_blur_vertical(src: &[Scalar], dst: &mut [Scalar], w: usize, h: usize, r: 
     while x0 < w {
         let cw = VSTRIP.min(w - x0);
 
-        // One running sum per column in the strip.
         // One running sum per column in the strip.
         let mut sums = [0.0f32; VSTRIP];
         for i in 0..diameter {

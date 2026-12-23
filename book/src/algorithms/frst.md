@@ -37,6 +37,11 @@ direction -- toward a brighter center. The negative-affected pixel
 $p_{-\text{ve}}$ lies *upstream* -- toward a darker center. Rounding to
 integer coordinates maps each vote onto the discrete pixel grid.
 
+![A disc and its votes at three radii](../img/voting.png)
+
+*A disc of radius 20 and its votes at radius 12, 20 and 28. Only at the right radius
+do they meet in the center. The circle marks the edge of the disc.*
+
 ### Accumulator images
 
 For each radius $n$, FRST maintains two accumulator images:

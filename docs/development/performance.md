@@ -13,12 +13,17 @@ regenerate it.
 
    | Image | Pipeline |
    |---|---|
-   | one radius-12 disk, 512x512 | `detect_circles` (FRST) |
+   | 12 discs of radius 7 to 36 in noise, 480x320 | `detect_circles` (FRST) |
    | `testdata/ringgrid.png` | RSD voting, two ellipse fits per ring |
-   | synthetic surface hole, 2048x1536 | pyramid, RSD voting, ellipse fits |
+   | synthetic surface hole, 2048x1536 | pyramid, FRST voting, ellipse fits, repeated at full resolution |
 
-   Voting dominates the disk, which has a single proposal. On the ring grid,
-   scoring and refinement take most of the time.
+   Voting dominates the discs, which are few. On the ring grid, refinement takes most
+   of the time: two ellipse fits for each of about 120 rings. Scoring is cheap
+   everywhere.
+
+   `tests/perf_export_ringgrid.rs`, `tests/perf_export_surf.rs` and
+   `mixed_scene_is_detected_exactly` check the outlines drawn on the page. Rings
+   without a label are grey.
 
 2. **Voting-backend throughput** — FRST vs RSD, unfused vs fused, across image
    sizes, on synthetic disks with the gradient precomputed (radii `[5,7,9,11,13]`).
@@ -59,6 +64,15 @@ cargo run --release -p radsym --example perf_export --features image-io,serde \
 
 Commit everything first, so that `git_sha` names the measured code. Pass `-` as
 the output path to print the JSON instead.
+
+## Figures of the book
+
+`gen_figures` draws them from real detections; the README shows one of them from the
+published site.
+
+```sh
+cargo run --release -p radsym --example gen_figures --features image-io
+```
 
 ## Refreshing the WASM demo
 

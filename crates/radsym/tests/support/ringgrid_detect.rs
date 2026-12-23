@@ -15,8 +15,15 @@ use radsym::core::nms::NmsConfig;
 use radsym::propose::rsd::RsdConfig;
 use radsym::{
     Ellipse, EllipseRefineAdvanced, EllipseRefineConfig, OwnedImage, PixelCoord, Polarity,
-    Proposal, extract_proposals, refine_ellipse, rsd_response, suppress_proposals_by_distance,
+    Proposal, RefinementResult, RefinementStatus, ResponseMap, ScoringConfig, extract_proposals,
+    refine_ellipse, rsd_response, score_ellipse_support, suppress_proposals_by_distance,
 };
+
+/// Rings whose outer ellipse scores less are dropped, as in `detect_ellipses`.
+const MIN_SCORE: f32 = 0.5;
+
+/// A detected ring belongs to a label if their centers are at most this far apart.
+pub const MAX_LABEL_DISTANCE: f32 = 6.0;
 
 /// One detected ring: the outer annulus ellipse and, when recoverable, the
 /// inner ellipse (both in image coordinates).
@@ -28,8 +35,43 @@ pub struct RingDetection {
     pub outer_residual: f32,
 }
 
+/// A labelled marker of `testdata/ringgrid_features.json`.
+pub struct Label {
+    pub center: PixelCoord,
+    pub outer_a: f32,
+    pub outer_b: f32,
+}
+
+impl Label {
+    pub fn distance(&self, ring: &RingDetection) -> f32 {
+        (ring.outer.center - self.center).norm()
+    }
+}
+
+/// The labels of `testdata/ringgrid.png`. They cover its lower half only; the rings
+/// further up are out of focus.
+pub fn labels() -> Vec<Label> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../testdata/ringgrid_features.json"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let number = |v: &serde_json::Value| v.as_f64().unwrap() as f32;
+    json["detected_markers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| Label {
+            center: PixelCoord::new(number(&m["center"][0]), number(&m["center"][1])),
+            outer_a: number(&m["ellipse_outer"]["a"]),
+            outer_b: number(&m["ellipse_outer"]["b"]),
+        })
+        .collect()
+}
+
 /// Wall-clock cost of each stage of [`detect_rings`], for the performance page.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct RingStageDurations {
     pub gradient: Duration,
     pub voting: Duration,
@@ -109,11 +151,19 @@ pub fn detect_outer_candidates(
     max_candidates: usize,
 ) -> Vec<Proposal> {
     let response = rsd_response(gradient, &outer_rsd_config(outer_hint)).unwrap();
+    outer_candidates(&response, outer_hint, max_candidates)
+}
+
+fn outer_candidates(
+    response: &ResponseMap,
+    outer_hint: f32,
+    max_candidates: usize,
+) -> Vec<Proposal> {
     let mut nms_config = NmsConfig::default();
     nms_config.radius = (0.55 * outer_hint).round().max(6.0) as usize;
     nms_config.threshold = 0.01;
     nms_config.max_detections = 256;
-    let proposals = extract_proposals(&response, &nms_config, Polarity::Dark);
+    let proposals = extract_proposals(response, &nms_config, Polarity::Dark);
     suppress_proposals_by_distance(&proposals, 1.25 * outer_hint, max_candidates)
 }
 
@@ -128,123 +178,83 @@ fn plausible_inner(inner: &Ellipse, outer: &Ellipse, outer_hint: f32) -> bool {
     mean_radius > 0.2 * outer_hint && mean_radius < 0.9 * outer_mean
 }
 
-/// Detect ring outer (+inner) ellipses on a precomputed gradient.
+/// The shape of a refinement that ended on an edge.
+fn accepted(
+    refined: radsym::Result<RefinementResult<Ellipse>>,
+) -> Option<RefinementResult<Ellipse>> {
+    refined.ok().filter(|r| {
+        !matches!(
+            r.status,
+            RefinementStatus::Degenerate | RefinementStatus::OutOfBounds
+        )
+    })
+}
+
+/// Add the time `f` takes to `total`.
+fn timed<T>(total: &mut Duration, f: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let result = black_box(f());
+    *total += t.elapsed();
+    result
+}
+
+/// Detect ring outer (+inner) ellipses, and time the stages.
 ///
 /// `outer_hint` is the expected outer mean radius; `inner_ratio` the expected
-/// inner/outer radius ratio. Candidates whose refined outer ellipse is
-/// implausibly sized are dropped so the overlay traces real rings only.
+/// inner/outer radius ratio. Rings without an outer edge of plausible size, or with
+/// too little support for it, are dropped.
 pub fn detect_rings(
-    gradient: &GradientField,
-    outer_hint: f32,
-    inner_ratio: f32,
-    max_rings: usize,
-) -> Vec<RingDetection> {
-    let outer_config = outer_ellipse_config();
-    let inner_config = inner_ellipse_config();
-    detect_outer_candidates(gradient, outer_hint, max_rings)
-        .iter()
-        .filter_map(|proposal| {
-            let refined = refine_ellipse(
-                gradient,
-                &Ellipse::new(proposal.seed.position, outer_hint, outer_hint, 0.0),
-                &outer_config,
-            )
-            .ok()?;
-            let outer = refined.hypothesis;
-            if !plausible_outer(&outer, outer_hint) {
-                return None;
-            }
-            let inner_seed = Ellipse::new(
-                outer.center,
-                outer.semi_major * inner_ratio,
-                outer.semi_minor * inner_ratio,
-                outer.angle,
-            );
-            let inner = refine_ellipse(gradient, &inner_seed, &inner_config)
-                .ok()
-                .map(|r| r.hypothesis)
-                .filter(|inner| plausible_inner(inner, &outer, outer_hint));
-            Some(RingDetection {
-                outer,
-                inner,
-                seed: proposal.seed.position,
-                outer_residual: refined.residual,
-            })
-        })
-        .collect()
-}
-
-/// Convenience wrapper: compute the gradient and detect rings on an image.
-pub fn detect_rings_in_image(
     image: &OwnedImage<u8>,
     outer_hint: f32,
     inner_ratio: f32,
     max_rings: usize,
-) -> Vec<RingDetection> {
-    let gradient = sobel_gradient(&image.view()).unwrap();
-    detect_rings(&gradient, outer_hint, inner_ratio, max_rings)
-}
+) -> (Vec<RingDetection>, RingStageDurations) {
+    let mut cost = RingStageDurations::default();
+    let gradient = timed(&mut cost.gradient, || {
+        sobel_gradient(&image.view()).unwrap()
+    });
+    let response = timed(&mut cost.voting, || {
+        rsd_response(&gradient, &outer_rsd_config(outer_hint)).unwrap()
+    });
+    let proposals = timed(&mut cost.extract, || {
+        outer_candidates(&response, outer_hint, max_rings)
+    });
 
-/// Time the [`detect_rings`] stages for the performance page. `refine` is the
-/// outer ellipse fit; `score` is the inner ellipse fit.
-pub fn time_rings_once(
-    image: &OwnedImage<u8>,
-    outer_hint: f32,
-    inner_ratio: f32,
-    max_rings: usize,
-) -> RingStageDurations {
-    let t = Instant::now();
-    let gradient = sobel_gradient(&image.view()).unwrap();
-    let gradient_dur = t.elapsed();
-
-    let t = Instant::now();
-    let response = rsd_response(black_box(&gradient), &outer_rsd_config(outer_hint)).unwrap();
-    let voting_dur = t.elapsed();
-
-    let t = Instant::now();
-    let mut nms_config = NmsConfig::default();
-    nms_config.radius = (0.55 * outer_hint).round().max(6.0) as usize;
-    nms_config.threshold = 0.01;
-    nms_config.max_detections = 256;
-    let proposals = extract_proposals(black_box(&response), &nms_config, Polarity::Dark);
-    let proposals = suppress_proposals_by_distance(&proposals, 1.25 * outer_hint, max_rings);
-    let extract_dur = t.elapsed();
-
-    let outer_config = outer_ellipse_config();
-    let inner_config = inner_ellipse_config();
-    let mut refine_dur = Duration::ZERO;
-    let mut score_dur = Duration::ZERO;
+    let (outer_config, inner_config) = (outer_ellipse_config(), inner_ellipse_config());
+    let scoring = ScoringConfig::default();
+    let mut rings = Vec::new();
     for proposal in &proposals {
-        let t = Instant::now();
-        let refined = refine_ellipse(
-            black_box(&gradient),
-            &Ellipse::new(proposal.seed.position, outer_hint, outer_hint, 0.0),
-            &outer_config,
-        );
-        refine_dur += t.elapsed();
-        if let Ok(refined) = refined {
-            let outer = refined.hypothesis;
-            let inner_seed = Ellipse::new(
-                outer.center,
-                outer.semi_major * inner_ratio,
-                outer.semi_minor * inner_ratio,
-                outer.angle,
-            );
-            let t = Instant::now();
-            let _ = black_box(refine_ellipse(
-                black_box(&gradient),
-                &inner_seed,
-                &inner_config,
-            ));
-            score_dur += t.elapsed();
+        let seed = Ellipse::new(proposal.seed.position, outer_hint, outer_hint, 0.0);
+        let refined = timed(&mut cost.refine, || {
+            refine_ellipse(&gradient, &seed, &outer_config)
+        });
+        let Some(refined) = accepted(refined) else {
+            continue;
+        };
+        let outer = refined.hypothesis;
+        let score = timed(&mut cost.score, || {
+            score_ellipse_support(&gradient, &outer, &scoring)
+        });
+        if !plausible_outer(&outer, outer_hint) || score.total < MIN_SCORE {
+            continue;
         }
+        let inner_seed = Ellipse::new(
+            outer.center,
+            outer.semi_major * inner_ratio,
+            outer.semi_minor * inner_ratio,
+            outer.angle,
+        );
+        let inner = timed(&mut cost.refine, || {
+            refine_ellipse(&gradient, &inner_seed, &inner_config)
+        });
+        rings.push(RingDetection {
+            outer,
+            inner: accepted(inner)
+                .map(|r| r.hypothesis)
+                .filter(|inner| plausible_inner(inner, &outer, outer_hint)),
+            seed: proposal.seed.position,
+            outer_residual: refined.residual,
+        });
     }
-
-    RingStageDurations {
-        gradient: gradient_dur,
-        voting: voting_dur,
-        extract: extract_dur,
-        score: score_dur,
-        refine: refine_dur,
-    }
+    (rings, cost)
 }

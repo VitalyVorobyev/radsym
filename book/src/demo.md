@@ -35,7 +35,7 @@ open http://localhost:8080/demo/
 
 | Panel | Description |
 |-------|-------------|
-| **Original** | Source image (default: ringgrid.png calibration target) |
+| **Original** | Source image |
 | **Response Heatmap** | Response map from the selected algorithm, colorized |
 | **Seed Proposals** | NMS-extracted proposal locations (crosses) |
 | **Detected Circles** | Full pipeline output with overlay annotations |

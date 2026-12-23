@@ -5,16 +5,9 @@ codebase relies on. The authoritative architecture notes live in `CLAUDE.md`.
 
 ## Development commands
 
-```sh
-cargo fmt --all                                                       # format
-cargo clippy --workspace --all-targets --all-features --exclude radsym-wasm -- -D warnings
-cargo test --workspace --all-features                                # full tests
-cargo test --workspace --no-default-features                         # minimal build
-cargo bench                                                          # criterion benchmarks
-cargo check -p radsym-wasm --target wasm32-unknown-unknown           # WASM crate
-```
-
-CI runs all of the above; please make sure they pass before opening a PR.
+The commands for formatting, linting, testing, documentation and benchmarks are listed
+in [`CLAUDE.md`](CLAUDE.md#build-commands). CI runs all of them except the benchmarks;
+please make sure they pass before opening a PR.
 
 ## Conventions
 

@@ -17,7 +17,7 @@ out of the box; its only dependencies are `nalgebra`, `thiserror` and
 
 | Flag | What it enables |
 |------|-----------------|
-| `rayon` | Parallel proposal voting via Rayon |
+| `rayon` | Voting, and in `detect_circles` and `detect_ellipses` also refinement and scoring, on several threads; output identical to the sequential build |
 | `image-io` | `load_grayscale` file I/O and `save_diagnostic` export via the `image` crate |
 | `affine` | Experimental affine-aware extensions (GFRS, Ni et al. CVPR 2012) |
 | `serde` | `Serialize` / `Deserialize` derives on all config and result types |

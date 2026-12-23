@@ -63,8 +63,8 @@
 //!
 //! ## Feature flags
 //!
-//! - `rayon` — parallel proposal voting (multi-radius, fused, multi-band);
-//!   the fused and multi-band outputs are bit-identical to the sequential build
+//! - `rayon` — voting, and in [`detect_circles`] and [`detect_ellipses`] also
+//!   refinement and scoring, on several threads; identical output
 //! - `image-io` — load images via the `image` crate
 //! - `affine` — experimental affine-aware extensions (GFRS)
 //! - `serde` — serialization support
