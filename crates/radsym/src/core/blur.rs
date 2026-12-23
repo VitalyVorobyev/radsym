@@ -203,6 +203,7 @@ fn box_blur_horizontal(src: &[Scalar], dst: &mut [Scalar], w: usize, r: usize) {
 }
 
 /// [`box_blur_horizontal`] for exactly `N` rows.
+#[allow(clippy::needless_range_loop)] // `x` runs along all rows at once
 fn box_blur_rows<const N: usize>(src: &[Scalar], dst: &mut [Scalar], w: usize, r: usize) {
     let inv = 1.0 / (2 * r + 1) as Scalar;
     let src: [&[Scalar]; N] = std::array::from_fn(|c| &src[c * w..][..w]);

@@ -26,8 +26,7 @@ use crate::core::scalar::Scalar;
 
 use super::contour::fit_contour;
 use super::edge_profiles::{
-    DEFAULT_MAX_EDGE_CANDIDATES, DEFAULT_PEAK_MIN_SEPARATION_PX, best_hypotheses,
-    clamp_center_shift, edge_candidates_along_ray, infer_expected_sign,
+    RaySearch, best_hypotheses, clamp_center_shift, infer_expected_sign,
     select_best_consistent_candidates,
 };
 use super::ellipse_fit::{
@@ -215,39 +214,28 @@ fn collect_radial_candidates(
     expected_sign: Scalar,
 ) -> Vec<Vec<EdgeObservation>> {
     let ray_count = config.advanced.ray_count;
-    let start = config.advanced.radial_search_inner * seed_radius;
-    let stop = config.advanced.radial_search_outer * seed_radius;
-    let sigma = 0.35 * seed_radius.max(1.0);
+    let range = (
+        config.advanced.radial_search_inner * seed_radius,
+        config.advanced.radial_search_outer * seed_radius,
+    );
+    let bias = (seed_radius, 0.35 * seed_radius.max(1.0));
+    let mut rays = RaySearch::new(gradient, range, RADIAL_SAMPLE_STEP, bias, expected_sign);
     let mut sectors = vec![Vec::new(); ray_count];
 
     for (sector, slot) in sectors.iter_mut().enumerate() {
         let theta = 2.0 * PI * sector as Scalar / ray_count as Scalar;
         let dir_x = theta.cos();
         let dir_y = theta.sin();
-        *slot = edge_candidates_along_ray(
-            gradient,
-            center,
-            dir_x,
-            dir_y,
-            start,
-            stop,
-            RADIAL_SAMPLE_STEP,
-            sector,
-            seed_radius,
-            sigma,
-            expected_sign,
-            DEFAULT_MAX_EDGE_CANDIDATES,
-            DEFAULT_PEAK_MIN_SEPARATION_PX,
-            |point, score, offset, signed_projection, sector| {
-                Some(EdgeObservation {
-                    point,
-                    score,
-                    offset,
-                    signed_projection,
-                    sector,
-                })
-            },
-        );
+        *slot = rays
+            .candidates(center, (dir_x, dir_y))
+            .map(|edge| EdgeObservation {
+                point: edge.point,
+                score: edge.score,
+                offset: edge.offset,
+                signed_projection: edge.signed_projection,
+                sector,
+            })
+            .collect();
     }
 
     sectors
@@ -262,7 +250,15 @@ fn collect_normal_candidates(
     let ray_count = config.advanced.ray_count;
     let cos_a = ellipse.angle.cos();
     let sin_a = ellipse.angle.sin();
-    let sigma = (config.advanced.normal_search_half_width * 0.5).max(1.0);
+    let reach = config.advanced.normal_search_half_width;
+    let bias = (0.0, (reach * 0.5).max(1.0));
+    let mut rays = RaySearch::new(
+        gradient,
+        (-reach, reach),
+        NORMAL_SAMPLE_STEP,
+        bias,
+        expected_sign,
+    );
     let mut sectors = vec![Vec::new(); ray_count];
 
     for (sector, slot) in sectors.iter_mut().enumerate() {
@@ -286,30 +282,16 @@ fn collect_normal_candidates(
         let dir_x = (nx_local * cos_a - ny_local * sin_a) / n_mag;
         let dir_y = (nx_local * sin_a + ny_local * cos_a) / n_mag;
 
-        *slot = edge_candidates_along_ray(
-            gradient,
-            base,
-            dir_x,
-            dir_y,
-            -config.advanced.normal_search_half_width,
-            config.advanced.normal_search_half_width,
-            NORMAL_SAMPLE_STEP,
-            sector,
-            0.0,
-            sigma,
-            expected_sign,
-            DEFAULT_MAX_EDGE_CANDIDATES,
-            DEFAULT_PEAK_MIN_SEPARATION_PX,
-            |point, score, offset, signed_projection, sector| {
-                Some(EdgeObservation {
-                    point,
-                    score,
-                    offset,
-                    signed_projection,
-                    sector,
-                })
-            },
-        );
+        *slot = rays
+            .candidates(base, (dir_x, dir_y))
+            .map(|edge| EdgeObservation {
+                point: edge.point,
+                score: edge.score,
+                offset: edge.offset,
+                signed_projection: edge.signed_projection,
+                sector,
+            })
+            .collect();
     }
 
     sectors
