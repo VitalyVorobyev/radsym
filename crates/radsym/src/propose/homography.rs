@@ -221,19 +221,9 @@ struct EdgeObservation {
     sector: usize,
 }
 
-fn sample_gradient(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
-    x: Scalar,
-    y: Scalar,
-) -> Option<(Scalar, Scalar)> {
-    Some((gx_view.sample(x, y)?, gy_view.sample(x, y)?))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn strongest_edge_along_ray(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
+    gradient: &GradientField,
     origin: PixelCoord,
     dir_x: Scalar,
     dir_y: Scalar,
@@ -254,7 +244,7 @@ fn strongest_edge_along_ray(
         }
         let x = origin.x + dir_x * radius;
         let y = origin.y + dir_y * radius;
-        let score = if let Some((gx, gy)) = sample_gradient(gx_view, gy_view, x, y) {
+        let score = if let Some((gx, gy)) = gradient.sample(x, y) {
             let projected = (gx * dir_x + gy * dir_y).abs();
             if bias_sigma > 1e-6 {
                 let z = (radius - bias_center) / bias_sigma;
@@ -301,8 +291,7 @@ fn strongest_edge_along_ray(
 }
 
 fn collect_radial_observations(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
+    gradient: &GradientField,
     center: PixelCoord,
     radius: Scalar,
     config: &HomographyRerankConfig,
@@ -318,7 +307,7 @@ fn collect_radial_observations(
         let dir_x = theta.cos();
         let dir_y = theta.sin();
         if let Some(obs) = strongest_edge_along_ray(
-            gx_view, gy_view, center, dir_x, dir_y, start, stop, radius, sigma, sector,
+            gradient, center, dir_x, dir_y, start, stop, radius, sigma, sector,
         ) {
             observations.push(obs);
         }
@@ -337,8 +326,6 @@ fn circle_support_score(
         return 0.0;
     }
 
-    let gx_view = gradient.gx();
-    let gy_view = gradient.gy();
     let mut aligned = 0usize;
     let mut sampled = 0usize;
     let mut alignment_sum = 0.0;
@@ -349,7 +336,7 @@ fn circle_support_score(
         let dir_y = theta.sin();
         let x = center.x + radius * dir_x;
         let y = center.y + radius * dir_y;
-        let Some((gx, gy)) = sample_gradient(gx_view, gy_view, x, y) else {
+        let Some((gx, gy)) = gradient.sample(x, y) else {
             continue;
         };
         let mag = (gx * gx + gy * gy).sqrt();
@@ -643,8 +630,6 @@ pub fn rerank_proposals_homography(
     config: &HomographyRerankConfig,
 ) -> Result<Vec<RerankedProposal>> {
     config.validate()?;
-    let gx_view = gradient.gx();
-    let gy_view = gradient.gy();
     let ray_count = config.advanced.ray_count;
     // Edge strengths are in gradient units; relative to the strongest gradient
     // of the image the score stays in `[0, 1]` and orders the candidates at any
@@ -655,13 +640,8 @@ pub fn rerank_proposals_homography(
     for proposal in proposals {
         let radius_hint = proposal.scale_hint;
         let swept_circle = sweep_radius(gradient, proposal.seed.position, radius_hint, config);
-        let observations = collect_radial_observations(
-            gx_view,
-            gy_view,
-            swept_circle.center,
-            swept_circle.radius,
-            config,
-        );
+        let observations =
+            collect_radial_observations(gradient, swept_circle.center, swept_circle.radius, config);
 
         let (rectified_circle_hint, edge_score, coverage) =
             if let Some((circle, edge_score, coverage)) =
@@ -850,8 +830,7 @@ mod tests {
             .collect();
         let gradient = gradient_field_from_samples(30, 30, &samples);
         let edge = strongest_edge_along_ray(
-            gradient.gx(),
-            gradient.gy(),
+            &gradient,
             PixelCoord::new(10.0, 10.0),
             1.0,
             0.0,

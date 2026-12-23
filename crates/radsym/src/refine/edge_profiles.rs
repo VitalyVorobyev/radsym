@@ -1,11 +1,13 @@
 use std::cmp::Ordering;
 
 use crate::core::coords::PixelCoord;
-use crate::core::image_view::ImageView;
+use crate::core::gradient::GradientField;
 use crate::core::scalar::Scalar;
 
-pub(super) const DEFAULT_MAX_EDGE_CANDIDATES: usize = 3;
-pub(super) const DEFAULT_PEAK_MIN_SEPARATION_PX: Scalar = 2.0;
+/// Edges kept per ray.
+const MAX_EDGE_CANDIDATES: usize = 3;
+/// Edges of a ray are at least this far apart.
+const PEAK_MIN_SEPARATION_PX: Scalar = 2.0;
 
 #[derive(Clone, Copy)]
 enum EnvelopeSelector {
@@ -15,16 +17,6 @@ enum EnvelopeSelector {
     Outer,
     SecondOuter,
     Median,
-}
-
-#[inline]
-fn sample_gradient(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
-    x: Scalar,
-    y: Scalar,
-) -> Option<(Scalar, Scalar)> {
-    Some((gx_view.sample(x, y)?, gy_view.sample(x, y)?))
 }
 
 pub(super) fn clamp_center_shift(
@@ -43,31 +35,26 @@ pub(super) fn clamp_center_shift(
     }
 }
 
-pub(super) fn smooth_profile(scores: &[Scalar]) -> Vec<Scalar> {
-    let mut smoothed = Vec::with_capacity(scores.len());
-    for i in 0..scores.len() {
-        let prev = if i > 0 { scores[i - 1] } else { scores[i] };
-        let next = if i + 1 < scores.len() {
-            scores[i + 1]
-        } else {
-            scores[i]
-        };
-        smoothed.push(0.25 * prev + 0.5 * scores[i] + 0.25 * next);
-    }
-    smoothed
+fn smooth_profile(scores: &[Scalar], smoothed: &mut Vec<Scalar>) {
+    smoothed.clear();
+    smoothed.extend((0..scores.len()).map(|i| {
+        let prev = scores[i.saturating_sub(1)];
+        let next = scores[(i + 1).min(scores.len() - 1)];
+        0.25 * prev + 0.5 * scores[i] + 0.25 * next
+    }));
 }
 
-pub(super) fn select_peak_indices(
+/// Up to [`MAX_EDGE_CANDIDATES`] peaks at least `min_separation` apart, by offset:
+/// the strongest, the innermost and the outermost, then the others by strength.
+fn select_peak_indices(
     offsets: &[Scalar],
     smooth_scores: &[Scalar],
-    max_candidates: usize,
     min_separation: Scalar,
-) -> Vec<usize> {
-    if offsets.is_empty() || smooth_scores.is_empty() || max_candidates == 0 {
-        return Vec::new();
-    }
-
-    let mut peaks = Vec::new();
+    peaks: &mut Vec<usize>,
+    selected: &mut Vec<usize>,
+) {
+    peaks.clear();
+    selected.clear();
     for i in 0..smooth_scores.len() {
         let prev = if i > 0 {
             smooth_scores[i - 1]
@@ -87,12 +74,11 @@ pub(super) fn select_peak_indices(
     }
 
     if peaks.is_empty() {
-        return Vec::new();
+        return;
     }
 
-    let mut selected = Vec::new();
     let try_add = |index: usize, selected: &mut Vec<usize>| {
-        if selected.len() >= max_candidates || selected.contains(&index) {
+        if selected.len() >= MAX_EDGE_CANDIDATES || selected.contains(&index) {
             return;
         }
         if selected
@@ -136,24 +122,22 @@ pub(super) fn select_peak_indices(
         .unwrap();
 
     for index in [strongest, inner, outer] {
-        try_add(index, &mut selected);
+        try_add(index, selected);
     }
 
-    let mut remaining = peaks;
-    remaining.sort_by(|&lhs, &rhs| {
-        smooth_scores[rhs]
-            .partial_cmp(&smooth_scores[lhs])
-            .unwrap_or(Ordering::Equal)
-            .then_with(|| {
-                offsets[lhs]
-                    .partial_cmp(&offsets[rhs])
-                    .unwrap_or(Ordering::Equal)
-            })
-    });
-    for index in remaining {
-        try_add(index, &mut selected);
-        if selected.len() >= max_candidates {
-            break;
+    if selected.len() < MAX_EDGE_CANDIDATES {
+        peaks.sort_by(|&lhs, &rhs| {
+            smooth_scores[rhs]
+                .partial_cmp(&smooth_scores[lhs])
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| {
+                    offsets[lhs]
+                        .partial_cmp(&offsets[rhs])
+                        .unwrap_or(Ordering::Equal)
+                })
+        });
+        for &index in peaks.iter() {
+            try_add(index, selected);
         }
     }
 
@@ -162,87 +146,117 @@ pub(super) fn select_peak_indices(
             .partial_cmp(&offsets[rhs])
             .unwrap_or(Ordering::Equal)
     });
-    selected
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn edge_candidates_along_ray<T, F>(
-    gx_view: ImageView<'_, Scalar>,
-    gy_view: ImageView<'_, Scalar>,
-    origin: PixelCoord,
-    dir_x: Scalar,
-    dir_y: Scalar,
-    start: Scalar,
-    stop: Scalar,
-    step: Scalar,
-    sector: usize,
-    bias_center: Scalar,
-    bias_sigma: Scalar,
+/// An edge found by [`RaySearch::candidates`].
+pub(super) struct RayEdge {
+    pub(super) point: PixelCoord,
+    /// Smoothed and weighted gradient along the ray.
+    pub(super) score: Scalar,
+    pub(super) offset: Scalar,
+    /// Gradient along the ray, with its sign.
+    pub(super) signed_projection: Scalar,
+}
+
+/// Edge search along many rays that are sampled at the same offsets.
+pub(super) struct RaySearch<'a> {
+    gradient: &'a GradientField,
     expected_sign: Scalar,
-    max_candidates: usize,
-    peak_min_separation_px: Scalar,
-    mut build_observation: F,
-) -> Vec<T>
-where
-    F: FnMut(PixelCoord, Scalar, Scalar, Scalar, usize) -> Option<T>,
-{
-    let samples = (((stop - start) / step).ceil() as usize).max(2) + 1;
-    let mut offsets = Vec::with_capacity(samples);
-    let mut scores = Vec::with_capacity(samples);
-    let mut signed_projections = Vec::with_capacity(samples);
+    min_separation: Scalar,
+    offsets: Vec<Scalar>,
+    /// Weight of the gradient at each offset.
+    weights: Vec<Scalar>,
+    // Buffers of a single ray.
+    scores: Vec<Scalar>,
+    smooth_scores: Vec<Scalar>,
+    signed_projections: Vec<Scalar>,
+    peaks: Vec<usize>,
+    selected: Vec<usize>,
+}
 
-    for i in 0..samples {
-        let offset = start + i as Scalar * step;
-        if offset > stop + 1e-6 {
-            break;
-        }
-        let x = origin.x + dir_x * offset;
-        let y = origin.y + dir_y * offset;
-        let (score, signed_projection) =
-            if let Some((gx, gy)) = sample_gradient(gx_view, gy_view, x, y) {
-                let signed_projection = gx * dir_x + gy * dir_y;
-                let projected = if expected_sign.abs() > 0.5 {
-                    (expected_sign * signed_projection).max(0.0)
-                } else {
-                    signed_projection.abs()
-                };
-                let score = if bias_sigma > 1e-6 {
-                    let z = (offset - bias_center) / bias_sigma;
-                    projected * (-0.5 * z * z).exp()
-                } else {
-                    projected
-                };
-                (score, signed_projection)
+impl<'a> RaySearch<'a> {
+    /// Search offsets from `start` to `stop`, preferring those near `bias_center`.
+    /// An `expected_sign` of 0 accepts edges of both signs.
+    pub(super) fn new(
+        gradient: &'a GradientField,
+        (start, stop): (Scalar, Scalar),
+        step: Scalar,
+        (bias_center, bias_sigma): (Scalar, Scalar),
+        expected_sign: Scalar,
+    ) -> Self {
+        let samples = (((stop - start) / step).ceil() as usize).max(2) + 1;
+        let offsets: Vec<_> = (0..samples)
+            .map(|i| start + i as Scalar * step)
+            .take_while(|&offset| offset <= stop + 1e-6)
+            .collect();
+        let weight = |&offset: &Scalar| {
+            if bias_sigma > 1e-6 {
+                let z = (offset - bias_center) / bias_sigma;
+                (-0.5 * z * z).exp()
             } else {
-                (0.0, 0.0)
-            };
-        offsets.push(offset);
-        scores.push(score);
-        signed_projections.push(signed_projection);
-    }
-
-    let smooth_scores = smooth_profile(&scores);
-    let selected = select_peak_indices(
-        &offsets,
-        &smooth_scores,
-        max_candidates,
-        peak_min_separation_px.max(step),
-    );
-    let mut observations = Vec::with_capacity(selected.len());
-    for index in selected {
-        let offset = offsets[index];
-        let point = PixelCoord::new(origin.x + dir_x * offset, origin.y + dir_y * offset);
-        if let Some(observation) = build_observation(
-            point,
-            smooth_scores[index],
-            offset,
-            signed_projections[index],
-            sector,
-        ) {
-            observations.push(observation);
+                1.0
+            }
+        };
+        Self {
+            gradient,
+            expected_sign,
+            min_separation: PEAK_MIN_SEPARATION_PX.max(step),
+            weights: offsets.iter().map(weight).collect(),
+            offsets,
+            scores: Vec::new(),
+            smooth_scores: Vec::new(),
+            signed_projections: Vec::new(),
+            peaks: Vec::new(),
+            selected: Vec::new(),
         }
     }
-    observations
+
+    /// The edges along the ray from `origin` in direction `(dir_x, dir_y)`, by offset.
+    pub(super) fn candidates(
+        &mut self,
+        origin: PixelCoord,
+        (dir_x, dir_y): (Scalar, Scalar),
+    ) -> impl Iterator<Item = RayEdge> {
+        self.scores.clear();
+        self.signed_projections.clear();
+        for (&offset, &weight) in self.offsets.iter().zip(&self.weights) {
+            let (x, y) = (origin.x + dir_x * offset, origin.y + dir_y * offset);
+            let (score, signed_projection) = match self.gradient.sample(x, y) {
+                Some((gx, gy)) => {
+                    let signed_projection = gx * dir_x + gy * dir_y;
+                    let projected = if self.expected_sign.abs() > 0.5 {
+                        (self.expected_sign * signed_projection).max(0.0)
+                    } else {
+                        signed_projection.abs()
+                    };
+                    (projected * weight, signed_projection)
+                }
+                None => (0.0, 0.0),
+            };
+            self.scores.push(score);
+            self.signed_projections.push(signed_projection);
+        }
+
+        smooth_profile(&self.scores, &mut self.smooth_scores);
+        select_peak_indices(
+            &self.offsets,
+            &self.smooth_scores,
+            self.min_separation,
+            &mut self.peaks,
+            &mut self.selected,
+        );
+        let (offsets, scores) = (&self.offsets, &self.smooth_scores);
+        let signed_projections = &self.signed_projections;
+        self.selected.iter().map(move |&index| {
+            let offset = offsets[index];
+            RayEdge {
+                point: PixelCoord::new(origin.x + dir_x * offset, origin.y + dir_y * offset),
+                score: scores[index],
+                offset,
+                signed_projection: signed_projections[index],
+            }
+        })
+    }
 }
 
 pub(super) fn infer_expected_sign<T, FScore, FProjection>(

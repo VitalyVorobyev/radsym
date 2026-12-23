@@ -90,31 +90,33 @@ fn direct_gaussian_blur_inplace(
         *k /= sum;
     }
 
-    // Horizontal pass
+    // Both passes add the kernel terms of a pixel in the same order, one term for
+    // many pixels at a time, which vectorizes.
     ensure_buf(buf, w * h);
-    let data = image.data();
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = 0.0f32;
-            for (ki, &kv) in kernel.iter().enumerate() {
-                let sx = (x as i32 + ki as i32 - krad as i32).clamp(0, w as i32 - 1) as usize;
-                acc += data[y * w + sx] * kv;
-            }
-            buf[y * w + x] = acc;
+    let mut padded = vec![0.0f32; w + 2 * krad];
+    for (src, dst) in image.data().chunks(w).zip(buf.chunks_mut(w)) {
+        padded[..krad].fill(src[0]);
+        padded[krad..krad + w].copy_from_slice(src);
+        padded[krad + w..].fill(src[w - 1]);
+        dst.fill(0.0);
+        for (ki, &kv) in kernel.iter().enumerate() {
+            add_scaled(dst, &padded[ki..ki + w], kv);
         }
     }
-
-    // Vertical pass
-    let out = image.data_mut();
-    for y in 0..h {
-        for x in 0..w {
-            let mut acc = 0.0f32;
-            for (ki, &kv) in kernel.iter().enumerate() {
-                let sy = (y as i32 + ki as i32 - krad as i32).clamp(0, h as i32 - 1) as usize;
-                acc += buf[sy * w + x] * kv;
-            }
-            out[y * w + x] = acc;
+    for (y, dst) in image.data_mut().chunks_mut(w).enumerate() {
+        dst.fill(0.0);
+        for (ki, &kv) in kernel.iter().enumerate() {
+            let sy = (y + ki).saturating_sub(krad).min(h - 1);
+            add_scaled(dst, &buf[sy * w..(sy + 1) * w], kv);
         }
+    }
+}
+
+/// `dst += factor * src`, element by element.
+#[inline]
+fn add_scaled(dst: &mut [Scalar], src: &[Scalar], factor: Scalar) {
+    for (d, &s) in dst.iter_mut().zip(src) {
+        *d += s * factor;
     }
 }
 
@@ -171,39 +173,61 @@ fn stacked_box_blur_inplace(image: &mut OwnedImage<Scalar>, sigma: Scalar, buf: 
         if r == 0 {
             continue;
         }
-        box_blur_horizontal(image.data(), buf, w, h, r);
+        box_blur_horizontal(image.data(), buf, w, r);
         box_blur_vertical(buf, image.data_mut(), w, h, r);
     }
 }
 
+/// Number of adjacent rows processed together in the horizontal pass.
+///
+/// Each step of a running sum waits for the one before. Rows are independent, so
+/// the processor can work on several sums during that wait.
+const HROWS: usize = 8;
+
 /// Horizontal box blur pass using running sums. O(1) per pixel.
 ///
 /// Reads from `src`, writes to `dst`. Box radius `r` gives window width `2r+1`.
-/// Repeats the edge pixel outside the image.
-fn box_blur_horizontal(src: &[Scalar], dst: &mut [Scalar], w: usize, h: usize, r: usize) {
-    let diameter = 2 * r + 1;
-    let inv = 1.0 / diameter as Scalar;
-    let w_i32 = w as i32;
-
-    for y in 0..h {
-        let row = y * w;
-
-        // Initialize running sum with the first window (centered at x=0)
-        let mut sum = 0.0f32;
-        for i in 0..diameter {
-            let sx = (i as i32 - r as i32).clamp(0, w_i32 - 1) as usize;
-            sum += src[row + sx];
+/// Repeats the edge pixel outside the image. Bit-identical to blurring one row
+/// after the other (see `passes_match_naive`).
+fn box_blur_horizontal(src: &[Scalar], dst: &mut [Scalar], w: usize, r: usize) {
+    let blocks = src.chunks(HROWS * w).zip(dst.chunks_mut(HROWS * w));
+    for (src, dst) in blocks {
+        if src.len() == HROWS * w {
+            box_blur_rows::<HROWS>(src, dst, w, r);
+        } else {
+            for (src, dst) in src.chunks(w).zip(dst.chunks_mut(w)) {
+                box_blur_rows::<1>(src, dst, w, r);
+            }
         }
-        dst[row] = sum * inv;
+    }
+}
 
-        // Slide the window across the row
-        for x in 1..w {
-            // Add entering pixel (right edge of new window)
-            let enter = (x as i32 + r as i32).clamp(0, w_i32 - 1) as usize;
-            // Remove leaving pixel (left edge of old window)
-            let leave = (x as i32 - r as i32 - 1).clamp(0, w_i32 - 1) as usize;
-            sum += src[row + enter] - src[row + leave];
-            dst[row + x] = sum * inv;
+/// [`box_blur_horizontal`] for exactly `N` rows.
+#[allow(clippy::needless_range_loop)] // `x` runs along all rows at once
+fn box_blur_rows<const N: usize>(src: &[Scalar], dst: &mut [Scalar], w: usize, r: usize) {
+    let inv = 1.0 / (2 * r + 1) as Scalar;
+    let src: [&[Scalar]; N] = std::array::from_fn(|c| &src[c * w..][..w]);
+    let mut rows = dst.chunks_exact_mut(w);
+    let dst: [&mut [Scalar]; N] = std::array::from_fn(|_| rows.next().unwrap());
+
+    // First window, centered at x = 0.
+    let mut sums = [0.0f32; N];
+    for i in 0..2 * r + 1 {
+        let x = i.saturating_sub(r).min(w - 1);
+        for c in 0..N {
+            sums[c] += src[c][x];
+        }
+    }
+    for c in 0..N {
+        dst[c][0] = sums[c] * inv;
+    }
+
+    for x in 1..w {
+        let enter = (x + r).min(w - 1);
+        let leave = x.saturating_sub(r + 1);
+        for c in 0..N {
+            sums[c] += src[c][enter] - src[c][leave];
+            dst[c][x] = sums[c] * inv;
         }
     }
 }
@@ -226,7 +250,7 @@ const VSTRIP: usize = 16;
 /// Columns are processed in [`VSTRIP`]-wide strips so the memory access is
 /// cache-line-contiguous and vectorizable. Each column's running sum is updated
 /// in exactly the same order as a naive per-column sweep, so the output is
-/// bit-identical to the scalar reference (see `vertical_strip_matches_naive`).
+/// bit-identical to the scalar reference (see `passes_match_naive`).
 fn box_blur_vertical(src: &[Scalar], dst: &mut [Scalar], w: usize, h: usize, r: usize) {
     let diameter = 2 * r + 1;
     let inv = 1.0 / diameter as Scalar;
@@ -310,10 +334,15 @@ mod tests {
         );
     }
 
-    /// The cache-blocked vertical pass must be bit-identical to a naive
-    /// per-column sweep, including partial (non-VSTRIP-multiple) tail strips.
+    /// Both box passes must be bit-identical to a naive sweep over one column or row
+    /// at a time, including the incomplete strip or block at the end.
     #[test]
-    fn vertical_strip_matches_naive() {
+    fn passes_match_naive() {
+        fn transposed(data: &[Scalar], w: usize) -> Vec<Scalar> {
+            let columns = (0..w).flat_map(|x| data[x..].iter().step_by(w));
+            columns.copied().collect()
+        }
+
         fn naive_vertical(src: &[Scalar], dst: &mut [Scalar], w: usize, h: usize, r: usize) {
             let diameter = 2 * r + 1;
             let inv = 1.0 / diameter as Scalar;
@@ -348,6 +377,38 @@ mod tests {
                 box_blur_vertical(&src, &mut a, w, h, r);
                 naive_vertical(&src, &mut b, w, h, r);
                 assert_eq!(a, b, "strip != naive for w={w} h={h} r={r}");
+
+                box_blur_horizontal(&src, &mut a, w, r);
+                naive_vertical(&transposed(&src, w), &mut b, h, w, r);
+                assert_eq!(a, transposed(&b, h), "block != naive for w={w} h={h} r={r}");
+            }
+        }
+    }
+
+    /// The direct blur is bit-identical to the convolution of one pixel at a time.
+    #[test]
+    fn direct_blur_matches_naive() {
+        for (w, h) in [(1usize, 1usize), (3, 9), (17, 4), (40, 31)] {
+            for sigma in [0.6, 1.3, 2.0] {
+                let src: Vec<Scalar> = (0..w * h).map(|i| (i * 37 % 251) as f32 - 9.7).collect();
+                let krad = (3.0 * sigma as Scalar).ceil() as usize;
+                let weight = |i: usize| {
+                    let d = i as Scalar - krad as Scalar;
+                    (-d * d / (2.0 * sigma * sigma)).exp()
+                };
+                let total: Scalar = (0..=2 * krad).fold(0.0, |sum, i| sum + weight(i));
+                let convolve = |at: &dyn Fn(usize) -> Scalar| {
+                    (0..=2 * krad).fold(0.0, |sum, i| sum + at(i) * (weight(i) / total))
+                };
+                let near = |v: usize, i: usize, n: usize| (v + i).saturating_sub(krad).min(n - 1);
+                let row = |i: usize| convolve(&|k| src[i / w * w + near(i % w, k, w)]);
+                let rows: Vec<Scalar> = (0..w * h).map(row).collect();
+                let column = |i: usize| convolve(&|k| rows[near(i / w, k, h) * w + i % w]);
+                let expected: Vec<Scalar> = (0..w * h).map(column).collect();
+
+                let mut image = OwnedImage::from_vec(src, w, h).unwrap();
+                direct_gaussian_blur_inplace(&mut image, sigma, &mut Vec::new());
+                assert_eq!(image.data(), expected, "w={w} h={h} sigma={sigma}");
             }
         }
     }

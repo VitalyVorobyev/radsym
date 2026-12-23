@@ -167,7 +167,6 @@ fn sample_contour<const N: usize>(
     const STEP: f64 = 1e-3;
 
     let count = directions.len();
-    let (gx, gy) = (gradient.gx(), gradient.gy());
     let mut samples = Vec::with_capacity(count);
     for &[before, here, after] in directions {
         let [x, y] = point(params, here)?;
@@ -189,8 +188,8 @@ fn sample_contour<const N: usize>(
         for (o, value) in profile.iter_mut().enumerate() {
             let offset = o as f64 - 1.0;
             let (px, py) = ((x + offset * nx) as Scalar, (y + offset * ny) as Scalar);
-            match (gx.sample(px, py), gy.sample(px, py)) {
-                (Some(sx), Some(sy)) => *value = sx as f64 * nx + sy as f64 * ny,
+            match gradient.sample(px, py) {
+                Some((sx, sy)) => *value = sx as f64 * nx + sy as f64 * ny,
                 _ => inside = false,
             }
         }

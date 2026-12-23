@@ -92,6 +92,29 @@ impl GradientField {
         Some((gx, gy))
     }
 
+    /// Gradient vector at a subpixel position, by bilinear interpolation. The same as
+    /// `ImageView::sample` of both components, at little more than the cost of one.
+    #[inline]
+    pub(crate) fn sample(&self, x: Scalar, y: Scalar) -> Option<(Scalar, Scalar)> {
+        if x < 0.0 || y < 0.0 {
+            return None;
+        }
+        let (ix, iy) = (x as usize, y as usize);
+        let w = self.width();
+        if ix + 1 >= w || iy + 1 >= self.height() {
+            return None;
+        }
+        let (fx, fy) = (x - ix as Scalar, y - iy as Scalar);
+        let (top, bottom) = (iy * w + ix, (iy + 1) * w + ix);
+        let interpolate = |data: &[Scalar]| {
+            let (t, b) = (&data[top..top + 2], &data[bottom..bottom + 2]);
+            let top = t[0] + fx * (t[1] - t[0]);
+            let bottom = b[0] + fx * (b[1] - b[0]);
+            top + fy * (bottom - top)
+        };
+        Some((interpolate(self.gx.data()), interpolate(self.gy.data())))
+    }
+
     /// Gradient magnitude at pixel `(x, y)`.
     #[inline]
     pub fn magnitude(&self, x: usize, y: usize) -> Option<Scalar> {
@@ -774,5 +797,19 @@ mod tests {
             (sx - cx).abs() > 0.1,
             "Sobel gx ({sx}) and Scharr gx ({cx}) should differ"
         );
+    }
+
+    /// Same bits, and the same points outside, as sampling the two components.
+    #[test]
+    fn sample_matches_both_components() {
+        let data: Vec<u8> = (0..9 * 7).map(|i| (i * 53 % 251) as u8).collect();
+        let grad = sobel_gradient(&ImageView::from_slice(&data, 9, 7).unwrap()).unwrap();
+        for i in -8..48 {
+            for j in -8..40 {
+                let (x, y) = (i as Scalar * 0.21, j as Scalar * 0.19);
+                let expected = grad.gx().sample(x, y).zip(grad.gy().sample(x, y));
+                assert_eq!(grad.sample(x, y), expected, "({x}, {y})");
+            }
+        }
     }
 }
