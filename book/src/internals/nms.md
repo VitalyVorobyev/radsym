@@ -20,6 +20,11 @@ For each pixel in the response map:
 3. Collect all qualifying peaks and sort by descending score.
 4. Truncate to `max_detections` entries.
 
+These rules define the result. The implementation gets there faster, with the block
+algorithm of Neubeck and Van Gool (ICPR 2006). Two pixels of a block of
+`radius + 1` pixels on a side are within reach of each other, so only the largest pixel
+of each block has to be compared with its window.
+
 The result is a `Vec<Peak>`, where each `Peak` carries a `PixelCoord`
 (sub-pixel position at integer coordinates) and a `score` (the response
 value at that location). Peaks are returned in descending score order,
