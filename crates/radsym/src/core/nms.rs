@@ -1,5 +1,8 @@
 //! Non-maximum suppression for response maps.
 
+use std::cmp::Ordering;
+use std::ops::Range;
+
 use super::coords::PixelCoord;
 use super::image_view::ImageView;
 use super::scalar::Scalar;
@@ -63,139 +66,44 @@ pub struct Peak {
     pub score: Scalar,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct MaxCount {
-    value: Scalar,
-    count: u32,
-}
-
-impl MaxCount {
-    #[inline]
-    fn from_value(value: Scalar) -> Self {
-        Self { value, count: 1 }
-    }
-
-    #[inline]
-    fn combine(lhs: Self, rhs: Self) -> Self {
-        if lhs.value > rhs.value {
-            lhs
-        } else if rhs.value > lhs.value {
-            rhs
-        } else {
-            Self {
-                value: lhs.value,
-                count: lhs.count + rhs.count,
-            }
-        }
-    }
-}
-
-#[derive(Default)]
-struct AggStack {
-    entries: Vec<(MaxCount, MaxCount)>,
-}
-
-impl AggStack {
-    #[inline]
-    fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    #[inline]
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    #[inline]
-    fn aggregate(&self) -> Option<MaxCount> {
-        self.entries.last().map(|(_, agg)| *agg)
-    }
-
-    #[inline]
-    fn push_back(&mut self, item: MaxCount) {
-        let aggregate = self
-            .aggregate()
-            .map_or(item, |prev| MaxCount::combine(prev, item));
-        self.entries.push((item, aggregate));
-    }
-
-    #[inline]
-    fn push_front_transfer(&mut self, item: MaxCount) {
-        let aggregate = self
-            .aggregate()
-            .map_or(item, |prev| MaxCount::combine(item, prev));
-        self.entries.push((item, aggregate));
-    }
-
-    #[inline]
-    fn pop(&mut self) -> Option<MaxCount> {
-        self.entries.pop().map(|(item, _)| item)
-    }
-}
-
-#[derive(Default)]
-struct AggQueue {
-    front: AggStack,
-    back: AggStack,
-    len: usize,
-}
-
-impl AggQueue {
-    #[inline]
-    fn clear(&mut self) {
-        self.front.clear();
-        self.back.clear();
-        self.len = 0;
-    }
-
-    #[inline]
-    fn push(&mut self, item: MaxCount) {
-        self.back.push_back(item);
-        self.len += 1;
-    }
-
-    #[inline]
-    fn pop(&mut self) -> Option<MaxCount> {
-        if self.len == 0 {
-            return None;
-        }
-        if self.front.is_empty() {
-            while let Some(item) = self.back.pop() {
-                self.front.push_front_transfer(item);
-            }
-        }
-        self.len -= 1;
-        self.front.pop()
-    }
-
-    #[inline]
-    fn aggregate(&self) -> Option<MaxCount> {
-        match (self.front.aggregate(), self.back.aggregate()) {
-            (Some(front), Some(back)) => Some(MaxCount::combine(front, back)),
-            (Some(front), None) => Some(front),
-            (None, Some(back)) => Some(back),
-            (None, None) => None,
-        }
-    }
-}
-
-fn compute_window_len(radius: usize) -> Option<usize> {
-    radius.checked_mul(2)?.checked_add(1)
-}
-
-/// Whether no pixel before `(x, y)` in raster order, within the suppression
-/// window, equals `val`. Flat regions end the scan at its first pixel.
-fn is_first_of_ties(
+/// Position and value of the largest pixel of a block, the first in raster order if
+/// several are equal.
+fn block_maximum(
     response: &ImageView<'_, Scalar>,
-    x: usize,
-    y: usize,
-    r: usize,
-    val: Scalar,
-) -> bool {
-    (y - r..=y).all(|ty| {
-        let end = if ty == y { x } else { x + r + 1 };
-        let row = response.row(ty).unwrap();
-        row[x - r..end].iter().all(|&v| v != val)
+    xs: Range<usize>,
+    ys: Range<usize>,
+) -> (usize, usize, Scalar) {
+    let mut best = (xs.start, ys.start, Scalar::NEG_INFINITY);
+    for y in ys {
+        let row = &response.row(y).unwrap()[xs.clone()];
+        let max = row.iter().fold(Scalar::NEG_INFINITY, |m, &v| m.max(v));
+        if max > best.2 {
+            let x = row.iter().position(|&v| v == max).unwrap();
+            best = (xs.start + x, y, max);
+        }
+    }
+    best
+}
+
+/// Whether no pixel within the suppression window is larger than the one at
+/// `(x, y)`, and none that is equal wins the tie.
+fn is_peak(response: &ImageView<'_, Scalar>, x: usize, y: usize, config: &NmsConfig) -> bool {
+    let r = config.radius;
+    let val = response.row(y).unwrap()[x];
+    // Among equal pixels the first in raster order wins, but none at the threshold.
+    let ties_lose = val > config.threshold;
+    (y - r..=y + r).all(|ty| {
+        let row = &response.row(ty).unwrap()[x - r..=x + r];
+        let split = match ty.cmp(&y) {
+            Ordering::Less => row.len(),
+            Ordering::Equal => r,
+            Ordering::Greater => 0,
+        };
+        let (before, after) = row.split_at(split);
+        // The pixel itself is the first one of `after` in its own row.
+        let after = &after[usize::from(ty == y)..];
+        !before.iter().any(|&v| v >= val)
+            && !after.iter().any(|&v| v > val || (v == val && !ties_lose))
     })
 }
 
@@ -207,69 +115,24 @@ fn is_first_of_ties(
 /// reach of each other (e.g. the flat top left by a target centered between
 /// pixels) the first in raster order is kept, provided it is strictly above the
 /// threshold; flat background at the threshold yields no peaks.
+///
+/// Uses the block algorithm of Neubeck and Van Gool, "Efficient Non-Maximum
+/// Suppression", ICPR 2006: two pixels of a block of `radius + 1` pixels are within
+/// reach of each other, so only the largest one of each block can be a peak.
 pub fn non_maximum_suppression(response: &ImageView<'_, Scalar>, config: &NmsConfig) -> Vec<Peak> {
     let w = response.width();
     let h = response.height();
     let r = config.radius;
-    let Some(window) = compute_window_len(r) else {
-        return Vec::new();
-    };
-    if window > w || window > h {
-        return Vec::new();
-    }
-
-    let mut row_windows = vec![MaxCount::default(); w * h];
-    let mut queue = AggQueue::default();
-    for y in 0..h {
-        queue.clear();
-        let row = response.row(y).unwrap();
-        let row_start = y * w;
-
-        for (x, &value) in row.iter().enumerate() {
-            queue.push(MaxCount::from_value(value));
-            if x + 1 > window {
-                queue.pop();
-            }
-            if x + 1 >= window {
-                let center_x = x - r;
-                row_windows[row_start + center_x] = queue.aggregate().unwrap();
-            }
-        }
-    }
-
-    let mut window_stats = vec![MaxCount::default(); w * h];
-    for x in r..w - r {
-        queue.clear();
-        for y in 0..h {
-            queue.push(row_windows[y * w + x]);
-            if y + 1 > window {
-                queue.pop();
-            }
-            if y + 1 >= window {
-                let center_y = y - r;
-                window_stats[center_y * w + x] = queue.aggregate().unwrap();
-            }
-        }
-    }
-
-    let mut peaks = Vec::with_capacity(config.max_detections.min(w * h));
-    for y in r..h - r {
-        let row = response.row(y).unwrap();
-        let stats_row = &window_stats[y * w..(y + 1) * w];
-        for x in r..w - r {
-            let val = row[x];
-            if val < config.threshold {
-                continue;
-            }
-
-            let stats = stats_row[x];
-            if val == stats.value
-                && (stats.count == 1
-                    || (val > config.threshold && is_first_of_ties(response, x, y, r, val)))
-            {
+    let mut peaks = Vec::new();
+    // Peaks closer than `r` to the border have no complete window.
+    for y in (r..h.saturating_sub(r)).step_by(r.saturating_add(1)) {
+        for x in (r..w.saturating_sub(r)).step_by(r.saturating_add(1)) {
+            let (xs, ys) = (x..(x + r + 1).min(w - r), y..(y + r + 1).min(h - r));
+            let (px, py, score) = block_maximum(response, xs, ys);
+            if score >= config.threshold && is_peak(response, px, py, config) {
                 peaks.push(Peak {
-                    position: PixelCoord::new(x as Scalar, y as Scalar),
-                    score: val,
+                    position: PixelCoord::new(px as Scalar, py as Scalar),
+                    score,
                 });
             }
         }
@@ -279,18 +142,18 @@ pub fn non_maximum_suppression(response: &ImageView<'_, Scalar>, config: &NmsCon
     peaks.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .unwrap_or(Ordering::Equal)
             .then_with(|| {
                 a.position
                     .y
                     .partial_cmp(&b.position.y)
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .unwrap_or(Ordering::Equal)
             })
             .then_with(|| {
                 a.position
                     .x
                     .partial_cmp(&b.position.x)
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .unwrap_or(Ordering::Equal)
             })
     });
 
@@ -361,18 +224,18 @@ mod tests {
         peaks.sort_by(|a, b| {
             b.score
                 .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
+                .unwrap_or(Ordering::Equal)
                 .then_with(|| {
                     a.position
                         .y
                         .partial_cmp(&b.position.y)
-                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .unwrap_or(Ordering::Equal)
                 })
                 .then_with(|| {
                     a.position
                         .x
                         .partial_cmp(&b.position.x)
-                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .unwrap_or(Ordering::Equal)
                 })
         });
 
