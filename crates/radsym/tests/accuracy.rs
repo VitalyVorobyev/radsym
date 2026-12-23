@@ -610,3 +610,19 @@ fn circles_without_an_edge_are_failures() {
         }
     }
 }
+
+/// The scene drawn in the documentation and timed on the performance page: every
+/// disc is found, and nothing else.
+#[test]
+fn mixed_scene_is_detected_exactly() {
+    let (image, truth) = scene::mixed_scene();
+    let found = detect_circles(&image.view(), &scene::mixed_scene_config()).unwrap();
+    for t in &truth {
+        let near = |d: &&radsym::CircleDetection| {
+            dist(d.hypothesis.center, t.center.x, t.center.y) < 0.3
+                && (d.hypothesis.radius - t.radius).abs() < 0.3
+        };
+        assert!(found.iter().any(|d| near(&d)), "{t:?} not in {found:?}");
+    }
+    assert_eq!(found.len(), truth.len(), "{found:?}");
+}

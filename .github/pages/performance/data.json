@@ -54,10 +54,10 @@
       "gradient_ms": 0.302,
       "voting_ms": 10.618,
       "extract_ms": 3.055,
-      "score_ms": 16.045,
-      "refine_ms": 33.074,
+      "score_ms": null,
+      "refine_ms": 49.119,
       "end_to_end_ms": 63.242,
-      "note": "Each ring's outer (rose) and inner (blue) ellipse via RSD centre voting + local ellipse refinement. Finds all 63 labelled markers, with a mean error of about 0.5 px in the centre and 0.4 px in the axes. Two ellipse fits per ring make refinement the largest stage."
+      "note": "Each ring's outer (rose) and inner (blue) ellipse, by RSD voting and two ellipse fits per ring, which take most of the time. The 63 rings with a label, in the lower half, are all found; the others are not checked."
     },
     {
       "label": "Surface hole (synthetic)",

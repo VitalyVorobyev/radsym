@@ -1,11 +1,11 @@
-//! Synthetic scenes with exact ground truth, shared by `tests/accuracy.rs` and
-//! `examples/accuracy_report.rs`.
+//! Synthetic scenes with exact ground truth, shared by the accuracy tests, the
+//! accuracy report, the performance page and the figures of the book.
 //!
 //! Shapes are painted with 8x8 supersampling at subpixel positions, optionally
 //! blurred, and rendered to 8 bits with optional Gaussian noise.
 #![allow(dead_code)]
 
-use radsym::Ellipse;
+use radsym::{Circle, DetectCirclesConfig, Ellipse, OwnedImage, PixelCoord, Polarity};
 
 /// Grey level of an empty scene.
 pub const BACKGROUND: f32 = 60.0;
@@ -84,6 +84,16 @@ impl Scene {
         self
     }
 
+    /// Paint an axis-aligned rectangle of the given grey level.
+    pub fn rectangle(mut self, x0: usize, y0: usize, w: usize, h: usize, level: f32) -> Self {
+        for y in y0..(y0 + h).min(self.h) {
+            for x in x0..(x0 + w).min(self.w) {
+                self.data[y * self.w + x] = level;
+            }
+        }
+        self
+    }
+
     /// Gaussian blur with replicated borders.
     pub fn blur(mut self, sigma: f32) -> Self {
         if sigma <= 0.0 {
@@ -130,4 +140,46 @@ impl Scene {
             })
             .collect()
     }
+}
+
+/// Discs of radius 6 to 36 px and different contrast, with rectangles among them,
+/// blurred and noisy: the example scene of the documentation. Returns the image and
+/// the true circles.
+pub fn mixed_scene() -> (OwnedImage<u8>, Vec<Circle>) {
+    const DISCS: [(f32, f32, f32, f32); 12] = [
+        (62.3, 58.7, 36.0, 150.0),
+        (150.6, 40.2, 16.0, 190.0),
+        (215.4, 76.8, 24.0, 120.0),
+        (290.1, 38.5, 10.0, 170.0),
+        (352.7, 74.3, 30.0, 180.0),
+        (441.2, 48.9, 20.0, 135.0),
+        (44.8, 158.4, 12.0, 200.0),
+        (128.5, 146.1, 28.0, 165.0),
+        (402.6, 176.2, 34.0, 125.0),
+        (60.9, 262.7, 22.0, 140.0),
+        (236.3, 262.4, 32.0, 195.0),
+        (330.8, 292.6, 7.0, 185.0),
+    ];
+    let (w, h) = (480, 320);
+    let mut scene = Scene::new(w, h)
+        .rectangle(196, 140, 64, 40, 170.0)
+        .rectangle(300, 150, 26, 70, 130.0)
+        .rectangle(120, 226, 48, 48, 150.0)
+        .rectangle(396, 250, 56, 34, 185.0);
+    for (x, y, r, level) in DISCS {
+        scene = scene.disc(x, y, r, level);
+    }
+    let pixels = scene.blur(1.0).render(6.0, 7);
+    let truth = DISCS.map(|(x, y, r, _)| Circle::new(PixelCoord::new(x, y), r));
+    (OwnedImage::from_vec(pixels, w, h).unwrap(), truth.to_vec())
+}
+
+/// Detection for [`mixed_scene`]: radii 15% apart cover its range. The default
+/// `min_score` of 0.5 would also accept a square, which scores about 0.6.
+pub fn mixed_scene_config() -> DetectCirclesConfig {
+    let radii = std::iter::successors(Some(6.0f32), |r| Some(r * 1.15));
+    let radii = radii.take_while(|&r| r < 40.0).map(|r| r.round() as u32);
+    DetectCirclesConfig::for_radii(radii)
+        .polarity(Polarity::Bright)
+        .min_score(0.7)
 }
