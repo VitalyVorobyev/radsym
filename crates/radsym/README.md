@@ -69,8 +69,8 @@ score. Use `detect_circles_with_diagnostics` to also receive a
 candidates, and per-detection `SupportScoreBreakdown`.
 
 For per-stage control, the propose-refine-score stages remain available as
-free functions: `sobel_gradient`, `frst_response` / `rsd_response` (and the
-fused `frst_response_fused` / `rsd_response_fused`), `extract_proposals`,
+free functions: `sobel_gradient`, `frst_response` / `rsd_response` /
+`rsd_response_fused`, `extract_proposals`,
 `score_circle_support` / `score_ellipse_support`, and `refine_circle` /
 `refine_ellipse`.
 

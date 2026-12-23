@@ -13,7 +13,7 @@ use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 use crate::diagnostics::detection::{DetectionDiagnostics, RejectedProposal, RejectionReason};
 use crate::propose::extract::extract_proposals;
-use crate::propose::frst::{FrstConfig, FrstTuning, frst_response, frst_response_fused};
+use crate::propose::frst::{FrstConfig, FrstTuning, frst_response};
 use crate::propose::rsd::{RsdConfig, rsd_response, rsd_response_fused};
 use crate::propose::seed::Proposal;
 use crate::refine::circle::{CircleRefineConfig, refine_circle_with_polarity};
@@ -35,8 +35,6 @@ pub enum Proposer {
     /// [`frst_response`]: the most selective, and the default.
     #[default]
     Frst,
-    /// [`frst_response_fused`]: faster, but its peaks can lie elsewhere.
-    FrstFused,
     /// [`rsd_response`]: magnitude votes only; ignores
     /// [`alpha`](FrstTuning::alpha).
     Rsd,
@@ -288,6 +286,7 @@ pub type EllipseDetection = Detection<Ellipse>;
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct DetectEllipsesConfig {
     /// How to find and accept candidates. `radii` and `radius_hint` are mean radii
@@ -537,7 +536,6 @@ fn run_detection<P: SourcePixel, T: Shape>(
 
     let response = match config.proposer {
         Proposer::Frst => frst_response(&gradient, &config.frst_config())?,
-        Proposer::FrstFused => frst_response_fused(&gradient, &config.frst_config())?,
         Proposer::Rsd => rsd_response(&gradient, &config.rsd_config())?,
         Proposer::RsdFused => rsd_response_fused(&gradient, &config.rsd_config())?,
     };

@@ -25,7 +25,7 @@ regenerate it.
    `mixed_scene_is_detected_exactly` check the outlines drawn on the page. Rings
    without a label are grey.
 
-2. **Voting-backend throughput** — FRST vs RSD, unfused vs fused, across image
+2. **Voting-backend throughput** — FRST, RSD and fused RSD, across image
    sizes, on synthetic disks with the gradient precomputed (radii `[5,7,9,11,13]`).
 
 3. **Refinement cost** — per-call p50 (microseconds) of `radial_center`,

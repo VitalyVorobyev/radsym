@@ -127,11 +127,6 @@
           "const": "frst"
         },
         {
-          "description": "",
-          "type": "string",
-          "const": "frst_fused"
-        },
-        {
           "description": "`alpha`.",
           "type": "string",
           "const": "rsd"

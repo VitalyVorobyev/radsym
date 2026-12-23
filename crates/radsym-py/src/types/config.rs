@@ -95,6 +95,30 @@ impl PyRsdConfig {
         Ok(Self { inner })
     }
 
+    /// List of discrete radii to test, in pixels.
+    #[getter]
+    fn radii(&self) -> Vec<u32> {
+        self.inner.radii.clone()
+    }
+
+    /// Minimum gradient magnitude threshold.
+    #[getter]
+    fn gradient_threshold(&self) -> f32 {
+        self.inner.gradient_threshold
+    }
+
+    /// Polarity mode: ``"bright"``, ``"dark"``, or ``"both"``.
+    #[getter]
+    fn polarity(&self) -> &'static str {
+        polarity_to_str(self.inner.polarity)
+    }
+
+    /// Gaussian smoothing factor (sigma = factor * radius).
+    #[getter]
+    fn smoothing_factor(&self) -> f32 {
+        self.inner.smoothing_factor
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "RsdConfig(radii={:?}, polarity='{}')",
@@ -187,6 +211,24 @@ impl PyScoringConfig {
         Self { inner }
     }
 
+    /// How far from the contour its edge may lie, as a fraction of the radius.
+    #[getter]
+    fn annulus_margin(&self) -> f32 {
+        self.inner.annulus_margin
+    }
+
+    /// Contour points with a gradient needed to score.
+    #[getter]
+    fn min_samples(&self) -> usize {
+        self.inner.min_samples
+    }
+
+    /// Points sampled along the contour.
+    #[getter]
+    fn num_angular_samples(&self) -> usize {
+        self.inner.num_angular_samples
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "ScoringConfig(annulus_margin={}, min_samples={}, num_angular_samples={})",
@@ -240,6 +282,42 @@ impl PyCircleRefineConfig {
         inner.max_center_drift = max_center_drift;
         inner.advanced = advanced;
         Self { inner }
+    }
+
+    /// Maximum refinement iterations.
+    #[getter]
+    fn max_iterations(&self) -> usize {
+        self.inner.max_iterations
+    }
+
+    /// Movement below which refinement stops, in pixels.
+    #[getter]
+    fn convergence_tol(&self) -> f32 {
+        self.inner.convergence_tol
+    }
+
+    /// Fractional annulus margin around the radius.
+    #[getter]
+    fn annulus_margin(&self) -> f32 {
+        self.inner.advanced.annulus_margin
+    }
+
+    /// Maximum center shift as a fraction of the initial radius.
+    #[getter]
+    fn max_center_drift(&self) -> f32 {
+        self.inner.max_center_drift
+    }
+
+    /// Minimum gradient magnitude used by the center fit.
+    #[getter]
+    fn gradient_threshold(&self) -> f32 {
+        self.inner.advanced.gradient_threshold
+    }
+
+    /// Angular samples used to find the radius.
+    #[getter]
+    fn num_angular_samples(&self) -> usize {
+        self.inner.advanced.num_angular_samples
     }
 
     fn __repr__(&self) -> String {
@@ -313,6 +391,66 @@ impl PyEllipseRefineConfig {
         Ok(Self { inner })
     }
 
+    /// Maximum refinement iterations.
+    #[getter]
+    fn max_iterations(&self) -> usize {
+        self.inner.max_iterations
+    }
+
+    /// Movement below which refinement stops, in pixels.
+    #[getter]
+    fn convergence_tol(&self) -> f32 {
+        self.inner.convergence_tol
+    }
+
+    /// Number of angular sectors used for edge acquisition.
+    #[getter]
+    fn ray_count(&self) -> usize {
+        self.inner.advanced.ray_count
+    }
+
+    /// Inner radial search factor for the initial seed.
+    #[getter]
+    fn radial_search_inner(&self) -> f32 {
+        self.inner.advanced.radial_search_inner
+    }
+
+    /// Outer radial search factor for the initial seed.
+    #[getter]
+    fn radial_search_outer(&self) -> f32 {
+        self.inner.advanced.radial_search_outer
+    }
+
+    /// Half-width of the normal search window, in pixels.
+    #[getter]
+    fn normal_search_half_width(&self) -> f32 {
+        self.inner.advanced.normal_search_half_width
+    }
+
+    /// Minimum inlier sector coverage.
+    #[getter]
+    fn min_inlier_coverage(&self) -> f32 {
+        self.inner.advanced.min_inlier_coverage
+    }
+
+    /// Maximum center shift as a fraction of the seed radius.
+    #[getter]
+    fn max_center_shift_fraction(&self) -> f32 {
+        self.inner.max_center_shift_fraction
+    }
+
+    /// Maximum allowed axis ratio.
+    #[getter]
+    fn max_axis_ratio(&self) -> f32 {
+        self.inner.max_axis_ratio
+    }
+
+    /// Half-size of the patch that stabilizes the seed center.
+    #[getter]
+    fn patch_radius(&self) -> usize {
+        self.inner.advanced.radial_center.patch_radius
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "EllipseRefineConfig(max_iterations={}, convergence_tol={}, ray_count={})",
@@ -364,6 +502,54 @@ impl PyHomographyRerankConfig {
         inner.radius_step = radius_step;
         inner.advanced = advanced;
         Self { inner }
+    }
+
+    /// Smallest rectified radius tried.
+    #[getter]
+    fn min_radius(&self) -> f32 {
+        self.inner.min_radius
+    }
+
+    /// Largest rectified radius tried; 0 derives it from the frame.
+    #[getter]
+    fn max_radius(&self) -> f32 {
+        self.inner.max_radius
+    }
+
+    /// Step between the radii tried.
+    #[getter]
+    fn radius_step(&self) -> f32 {
+        self.inner.radius_step
+    }
+
+    /// Number of rays per hypothesis.
+    #[getter]
+    fn ray_count(&self) -> usize {
+        self.inner.advanced.ray_count
+    }
+
+    /// Inner radial search factor.
+    #[getter]
+    fn radial_search_inner(&self) -> f32 {
+        self.inner.advanced.radial_search_inner
+    }
+
+    /// Outer radial search factor.
+    #[getter]
+    fn radial_search_outer(&self) -> f32 {
+        self.inner.advanced.radial_search_outer
+    }
+
+    /// Width of the size prior.
+    #[getter]
+    fn size_prior_sigma(&self) -> f32 {
+        self.inner.advanced.size_prior_sigma
+    }
+
+    /// Width of the center prior, as a fraction of the radius.
+    #[getter]
+    fn center_prior_sigma_fraction(&self) -> f32 {
+        self.inner.advanced.center_prior_sigma_fraction
     }
 
     fn __repr__(&self) -> String {
@@ -422,6 +608,60 @@ impl PyHomographyEllipseRefineConfig {
         Ok(Self { inner })
     }
 
+    /// Maximum refinement iterations.
+    #[getter]
+    fn max_iterations(&self) -> usize {
+        self.inner.max_iterations
+    }
+
+    /// Movement below which refinement stops, in pixels.
+    #[getter]
+    fn convergence_tol(&self) -> f32 {
+        self.inner.convergence_tol
+    }
+
+    /// Number of angular sectors used for edge acquisition.
+    #[getter]
+    fn ray_count(&self) -> usize {
+        self.inner.advanced.ray_count
+    }
+
+    /// Inner radial search factor for the initial seed.
+    #[getter]
+    fn radial_search_inner(&self) -> f32 {
+        self.inner.advanced.radial_search_inner
+    }
+
+    /// Outer radial search factor for the initial seed.
+    #[getter]
+    fn radial_search_outer(&self) -> f32 {
+        self.inner.advanced.radial_search_outer
+    }
+
+    /// Half-width of the normal search window, in pixels.
+    #[getter]
+    fn normal_search_half_width(&self) -> f32 {
+        self.inner.advanced.normal_search_half_width
+    }
+
+    /// Minimum inlier sector coverage.
+    #[getter]
+    fn min_inlier_coverage(&self) -> f32 {
+        self.inner.advanced.min_inlier_coverage
+    }
+
+    /// Maximum center shift as a fraction of the seed radius.
+    #[getter]
+    fn max_center_shift_fraction(&self) -> f32 {
+        self.inner.max_center_shift_fraction
+    }
+
+    /// Maximum radius change as a fraction of the seed radius.
+    #[getter]
+    fn max_radius_change_fraction(&self) -> f32 {
+        self.inner.max_radius_change_fraction
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "HomographyEllipseRefineConfig(max_iterations={}, ray_count={})",
@@ -458,6 +698,18 @@ impl PyRadialCenterConfig {
         Self { inner }
     }
 
+    /// Half-size of the patch around the seed, in pixels.
+    #[getter]
+    fn patch_radius(&self) -> usize {
+        self.inner.patch_radius
+    }
+
+    /// Minimum gradient magnitude in the patch.
+    #[getter]
+    fn gradient_threshold(&self) -> f32 {
+        self.inner.gradient_threshold
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "RadialCenterConfig(patch_radius={}, gradient_threshold={})",
@@ -486,9 +738,8 @@ impl PyRadialCenterConfig {
 ///     radii: Optional candidate FRST voting radii in pixels. Takes precedence
 ///         over ``frst.radii`` when set; otherwise the radii of ``frst`` (or the
 ///         defaults) are used. Keyword-only. Default: ``None``.
-///     proposer: Voting algorithm — ``"frst"``, ``"frst_fused"``, ``"rsd"`` or
-///         ``"rsd_fused"``. The fused ones are faster, but their peaks can lie
-///         elsewhere. Keyword-only. Default: ``"frst"``.
+///     proposer: Voting algorithm — ``"frst"``, ``"rsd"`` or ``"rsd_fused"``. The
+///         fused one is faster, but its peaks can lie elsewhere. Keyword-only. Default: ``"frst"``.
 #[pyclass(name = "DetectCirclesConfig", skip_from_py_object)]
 #[derive(Clone)]
 pub struct PyDetectCirclesConfig {
@@ -582,6 +833,60 @@ impl PyDetectCirclesConfig {
         self.inner.min_score
     }
 
+    /// Voting configuration, with the radii and polarity of this config.
+    #[getter]
+    fn frst(&self) -> PyFrstConfig {
+        PyFrstConfig {
+            inner: self
+                .inner
+                .advanced
+                .frst
+                .to_frst_config(self.inner.radii.clone(), self.inner.polarity),
+        }
+    }
+
+    /// Peak extraction configuration.
+    #[getter]
+    fn nms(&self) -> PyNmsConfig {
+        PyNmsConfig {
+            inner: self.inner.advanced.nms.clone(),
+        }
+    }
+
+    /// Support scoring configuration.
+    #[getter]
+    fn scoring(&self) -> PyScoringConfig {
+        PyScoringConfig {
+            inner: self.inner.advanced.scoring.clone(),
+        }
+    }
+
+    /// Circle refinement configuration.
+    #[getter]
+    fn refinement(&self) -> PyCircleRefineConfig {
+        PyCircleRefineConfig {
+            inner: self.inner.advanced.refinement.clone(),
+        }
+    }
+
+    /// Polarity mode: ``"bright"``, ``"dark"``, or ``"both"``.
+    #[getter]
+    fn polarity(&self) -> &'static str {
+        polarity_to_str(self.inner.polarity)
+    }
+
+    /// Gradient kernel: ``"sobel"`` or ``"scharr"``.
+    #[getter]
+    fn gradient_operator(&self) -> &'static str {
+        gradient_operator_to_str(self.inner.gradient_operator)
+    }
+
+    /// Voting algorithm: ``"frst"``, ``"rsd"``, or ``"rsd_fused"``.
+    #[getter]
+    fn proposer(&self) -> &'static str {
+        proposer_to_str(self.inner.proposer)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "DetectCirclesConfig(radius_hint={}, min_score={})",
@@ -593,5 +898,6 @@ impl PyDetectCirclesConfig {
 use pyo3::prelude::*;
 
 use crate::convert::{
-    gradient_operator_from_str, polarity_from_str, polarity_to_str, proposer_from_str,
+    gradient_operator_from_str, gradient_operator_to_str, polarity_from_str, polarity_to_str,
+    proposer_from_str, proposer_to_str,
 };

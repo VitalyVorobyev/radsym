@@ -138,7 +138,21 @@ fn hash_noise(x: u32, y: u32, seed: u32) -> f32 {
 struct Gt {
     x: f32,
     y: f32,
+    /// Radius, or the major semi-axis of an ellipse.
     r: f32,
+    /// Minor semi-axis and angle of an ellipse.
+    ellipse: Option<(f32, f32)>,
+}
+
+impl Gt {
+    fn circle(x: f32, y: f32, r: f32) -> Self {
+        Self {
+            x,
+            y,
+            r,
+            ellipse: None,
+        }
+    }
 }
 
 /// A generated sample plus its manifest metadata.
@@ -185,7 +199,7 @@ fn main() {
             label: "Concentric rings",
             caption: "Four rings sharing one center — pure radial symmetry. Every ring votes for the same point.",
             params: r#""algorithm":"frst","radii":[22,42,62,82],"polarity":"both","radiusHint":42,"nmsRadius":12"#,
-            gt: vec![Gt { x: cx, y: cy, r: 42.0 }],
+            gt: vec![Gt::circle(cx, cy, 42.0)],
         });
     }
 
@@ -203,7 +217,7 @@ fn main() {
                 let cx = x0 + i as f32 * spacing;
                 let cy = y0 + j as f32 * spacing;
                 c.disk(cx, cy, r, FG);
-                gt.push(Gt { x: cx, y: cy, r });
+                gt.push(Gt::circle(cx, cy, r));
             }
         }
         save_png(&c, &out_dir, "dense-field.png");
@@ -232,16 +246,19 @@ fn main() {
         ];
         for &(cx, cy, a, b, ang) in &specs {
             c.ellipse(cx, cy, a, b, ang, FG);
-            // The circle detector recovers the center; the enclosing-circle radius
-            // is the semi-major axis. Ground truth is the center.
-            gt.push(Gt { x: cx, y: cy, r: a });
+            gt.push(Gt {
+                x: cx,
+                y: cy,
+                r: a,
+                ellipse: Some((b, ang)),
+            });
         }
         save_png(&c, &out_dir, "perspective-ellipses.png");
         manifest.push(Sample {
             id: "perspective-ellipses",
             label: "Perspective ellipses",
-            caption: "Tilted circles are ellipses, which a circle matches only in part: the scores drop with the tilt, and the most tilted one is missed. The library also refines ellipses.",
-            params: r#""algorithm":"frst","radii":[14,17,20,23,26],"polarity":"bright","radiusHint":20,"minScore":0.4,"nmsRadius":16"#,
+            caption: "Circles seen at an angle are ellipses. Switch the shape to circles: the scores drop with the tilt, and the most tilted one is missed.",
+            params: r#""shape":"ellipse","algorithm":"frst","radii":[14,17,20,23,26],"polarity":"bright","radiusHint":20,"minScore":0.4,"nmsRadius":16"#,
             gt,
         });
     }
@@ -258,7 +275,7 @@ fn main() {
         ];
         for &(cx, cy, r) in &specs {
             c.disk(cx, cy, r, 96.0); // only ~36 luma above background
-            gt.push(Gt { x: cx, y: cy, r });
+            gt.push(Gt::circle(cx, cy, r));
         }
         c.add_noise(12.0, 0x9e37);
         save_png(&c, &out_dir, "low-contrast-noisy.png");
@@ -284,7 +301,7 @@ fn main() {
         ];
         for &(cx, cy, r) in &specs {
             c.disk(cx, cy, r, FG);
-            gt.push(Gt { x: cx, y: cy, r });
+            gt.push(Gt::circle(cx, cy, r));
         }
         save_png(&c, &out_dir, "mixed-radii.png");
         manifest.push(Sample {
@@ -324,11 +341,14 @@ fn write_manifest(dir: &Path, samples: &[Sample]) {
         } else {
             s.push_str("      \"groundTruth\": [\n");
             for (gi, g) in sample.gt.iter().enumerate() {
+                let ellipse = g.ellipse.map_or(String::new(), |(b, angle)| {
+                    format!(", \"b\": {b:.1}, \"angle\": {angle:.2}")
+                });
                 let comma = if gi + 1 < sample.gt.len() { "," } else { "" };
                 let _ = writeln!(
                     s,
-                    "        {{ \"x\": {:.1}, \"y\": {:.1}, \"r\": {:.1} }}{}",
-                    g.x, g.y, g.r, comma
+                    "        {{ \"x\": {:.1}, \"y\": {:.1}, \"r\": {:.1}{} }}{}",
+                    g.x, g.y, g.r, ellipse, comma
                 );
             }
             s.push_str("      ]\n");

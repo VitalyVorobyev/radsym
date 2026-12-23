@@ -23,7 +23,7 @@ finding circles and ellipses in images.
 
 ## Why radsym?
 
-- **Fast** — cache-blocked voting, optionally parallel, with single-pass fused variants
+- **Fast** — cache-blocked voting, optionally parallel, with a single-pass fused variant
 - **Accurate** — [about 0.01 px](book/src/algorithms/contour-fit.md) on clean synthetic edges, with an uncertainty for each result
 - **Composable** — use any stage independently: propose, refine, score
 - **Minimal deps** — `nalgebra`, `thiserror` and the small `box-image-pyramid`; no OpenCV
@@ -118,8 +118,7 @@ if let Some(best) = proposals.first() {
 }
 ```
 
-The fused, magnitude-only proposal variant is `frst_response_fused` (likewise
-`rsd_response_fused`). Most config and result structs are `#[non_exhaustive]`,
+The fused, magnitude-only proposal variant is `rsd_response_fused`. Most config and result structs are `#[non_exhaustive]`,
 so construct them via `Config::default()` plus field assignment rather than
 struct literals.
 

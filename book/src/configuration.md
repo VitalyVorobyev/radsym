@@ -31,7 +31,7 @@ let config = DetectCirclesConfig::for_radii([9, 10, 11])
 | `radii` | `Vec<u32>` | `[3, 5, 7, 9, 11]` | Candidate FRST voting radii (pixels). Source of truth for the radii the pipeline votes over |
 | `polarity` | `Polarity` | `Both` | Which polarity to detect |
 | `radius_hint` | `f32` | `10.0` | Radius used when the image gives a proposal no radius of its own |
-| `proposer` | `Proposer` | `Frst` | Voting algorithm: `Frst`, `FrstFused`, `Rsd`, `RsdFused` |
+| `proposer` | `Proposer` | `Frst` | Voting algorithm: `Frst`, `Rsd`, `RsdFused` |
 | `min_score` | `f32` | `0.5` | Minimum support score, roughly the visible fraction of the circle |
 | `gradient_operator` | `GradientOperator` | `Sobel` | Gradient operator for the pipeline |
 | `advanced` | `DetectCirclesAdvanced` | (see below) | Advanced per-stage configuration |

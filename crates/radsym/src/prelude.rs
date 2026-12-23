@@ -56,7 +56,7 @@ pub use crate::core::polarity::Polarity;
 
 // Proposal generation
 pub use crate::propose::extract::{ResponseMap, extract_proposals};
-pub use crate::propose::frst::{FrstConfig, frst_response, frst_response_fused};
+pub use crate::propose::frst::{FrstConfig, frst_response};
 pub use crate::propose::rsd::{
     RsdBand, RsdBandsConfig, RsdConfig, rsd_response, rsd_response_fused, rsd_response_fused_bands,
 };

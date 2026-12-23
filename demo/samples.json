@@ -73,14 +73,14 @@
       "id": "perspective-ellipses",
       "label": "Perspective ellipses",
       "file": "samples/perspective-ellipses.png",
-      "caption": "Tilted circles are ellipses, which a circle matches only in part: the scores drop with the tilt, and the most tilted one is missed. The library also refines ellipses.",
-      "params": {"algorithm":"frst","radii":[14,17,20,23,26],"polarity":"bright","radiusHint":20,"minScore":0.4,"nmsRadius":16},
+      "caption": "Circles seen at an angle are ellipses. Switch the shape to circles: the scores drop with the tilt, and the most tilted one is missed.",
+      "params": {"shape":"ellipse","algorithm":"frst","radii":[14,17,20,23,26],"polarity":"bright","radiusHint":20,"minScore":0.4,"nmsRadius":16},
       "groundTruth": [
-        { "x": 70.0, "y": 90.0, "r": 20.0 },
-        { "x": 150.0, "y": 100.0, "r": 22.0 },
-        { "x": 225.0, "y": 120.0, "r": 24.0 },
-        { "x": 140.0, "y": 185.0, "r": 21.0 },
-        { "x": 235.0, "y": 195.0, "r": 26.0 }
+        { "x": 70.0, "y": 90.0, "r": 20.0, "b": 19.0, "angle": 0.05 },
+        { "x": 150.0, "y": 100.0, "r": 22.0, "b": 16.0, "angle": 0.25 },
+        { "x": 225.0, "y": 120.0, "r": 24.0, "b": 13.0, "angle": 0.45 },
+        { "x": 140.0, "y": 185.0, "r": 21.0, "b": 12.0, "angle": -0.35 },
+        { "x": 235.0, "y": 195.0, "r": 26.0, "b": 11.0, "angle": 0.60 }
       ]
     },
     {

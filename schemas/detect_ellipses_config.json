@@ -1,0 +1,590 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DetectEllipsesConfig",
+  "description": "Configuration for `detect_ellipses`.",
+  "type": "object",
+  "properties": {
+    "search": {
+      "description": "How to find and accept candidates. `radii` and `radius_hint` are mean radii\nof the ellipses; `advanced.refinement` is not used.",
+      "$ref": "#/$defs/DetectCirclesConfig",
+      "default": {
+        "radii": [
+          3,
+          5,
+          7,
+          9,
+          11
+        ],
+        "polarity": "Both",
+        "radius_hint": 10.0,
+        "proposer": "frst",
+        "min_score": 0.5,
+        "gradient_operator": "Sobel",
+        "roi": null,
+        "advanced": {
+          "frst": {
+            "alpha": 2.0,
+            "gradient_threshold": 0.0,
+            "smoothing_factor": 0.5
+          },
+          "nms": {
+            "radius": 5,
+            "threshold": 0.0,
+            "max_detections": 1000
+          },
+          "scoring": {
+            "num_angular_samples": 64,
+            "annulus_margin": 0.3,
+            "min_samples": 8
+          },
+          "refinement": {
+            "max_iterations": 10,
+            "convergence_tol": 0.1,
+            "max_center_drift": 0.5,
+            "advanced": {
+              "annulus_margin": 0.3,
+              "gradient_threshold": 0.0001,
+              "num_angular_samples": 64
+            }
+          }
+        }
+      }
+    },
+    "refinement": {
+      "description": "Ellipse refinement, including the largest accepted axis ratio.",
+      "$ref": "#/$defs/EllipseRefineConfig",
+      "default": {
+        "max_iterations": 5,
+        "convergence_tol": 0.1,
+        "max_center_shift_fraction": 0.4,
+        "max_axis_ratio": 2.5,
+        "advanced": {
+          "radial_center": {
+            "patch_radius": 12,
+            "gradient_threshold": 0.0001
+          },
+          "ray_count": 96,
+          "radial_search_inner": 0.6,
+          "radial_search_outer": 1.45,
+          "normal_search_half_width": 6.0,
+          "min_inlier_coverage": 0.6
+        }
+      }
+    }
+  },
+  "$defs": {
+    "DetectCirclesConfig": {
+      "description": "Aggregated configuration for `detect_circles`.",
+      "type": "object",
+      "properties": {
+        "radii": {
+          "description": "Candidate FRST voting radii, in pixels; at least one, each at least 1.\n\nFor separate targets of unknown size, radii about 15% apart cover a wide\nrange. A dense pattern needs a narrow one.\n\nThe single source of truth for the radii the pipeline votes over:\n`advanced.frst` carries no radii of its own (`detect_circles` combines\nthe two to build the working FRST config).",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 1
+          },
+          "minItems": 1,
+          "default": [
+            3,
+            5,
+            7,
+            9,
+            11
+          ],
+          "x-unit": "px"
+        },
+        "polarity": {
+          "description": "Which polarity to detect.\n\nThe single source of truth for voting and extraction polarity:\n`advanced.frst` carries no polarity of its own.",
+          "$ref": "#/$defs/Polarity",
+          "default": "Both"
+        },
+        "radius_hint": {
+          "description": "Approximate expected radius used as the initial circle hypothesis,\nin pixels; must be greater than 0.\n\nFallback for scoring and refinement when no circular edge is found around\na proposal within the range of `radii`.",
+          "type": "number",
+          "format": "float",
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "x-unit": "px"
+        },
+        "proposer": {
+          "description": "Voting algorithm.",
+          "$ref": "#/$defs/Proposer",
+          "default": "frst"
+        },
+        "min_score": {
+          "description": "Minimum support score to keep a detection (in `[0, 1]`).\n\nThe score is roughly the visible fraction of the circle; see\n`score` for its definition.",
+          "type": "number",
+          "format": "float",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.5
+        },
+        "gradient_operator": {
+          "description": "Gradient operator to use (default: Sobel).",
+          "$ref": "#/$defs/GradientOperator",
+          "default": "Sobel"
+        },
+        "roi": {
+          "description": "Optional rectangular region of interest.\n\nWhen set, the whole pipeline (gradient, voting, scoring, refinement) runs\nonly inside this rectangle, and the returned detection centers are\ntranslated back to full-frame image coordinates. `None` / `null` (the\ndefault) searches the entire image. An out-of-bounds rectangle is a hard\nerror.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "advanced": {
+          "description": "Advanced per-stage configuration.",
+          "$ref": "#/$defs/DetectCirclesAdvanced",
+          "default": {
+            "frst": {
+              "alpha": 2.0,
+              "gradient_threshold": 0.0,
+              "smoothing_factor": 0.5
+            },
+            "nms": {
+              "radius": 5,
+              "threshold": 0.0,
+              "max_detections": 1000
+            },
+            "scoring": {
+              "num_angular_samples": 64,
+              "annulus_margin": 0.3,
+              "min_samples": 8
+            },
+            "refinement": {
+              "max_iterations": 10,
+              "convergence_tol": 0.1,
+              "max_center_drift": 0.5,
+              "advanced": {
+                "annulus_margin": 0.3,
+                "gradient_threshold": 0.0001,
+                "num_angular_samples": 64
+              }
+            }
+          }
+        }
+      }
+    },
+    "Polarity": {
+      "description": "Controls which gradient polarity is used during voting and scoring.",
+      "oneOf": [
+        {
+          "description": "Bright center on dark surround.",
+          "type": "string",
+          "const": "Bright"
+        },
+        {
+          "description": "Dark center on bright surround.",
+          "type": "string",
+          "const": "Dark"
+        },
+        {
+          "description": "Detect either polarity.",
+          "type": "string",
+          "const": "Both"
+        }
+      ]
+    },
+    "Proposer": {
+      "description": "Voting algorithm that `detect_circles` uses to propose centers.",
+      "oneOf": [
+        {
+          "description": "",
+          "type": "string",
+          "const": "frst"
+        },
+        {
+          "description": "`alpha`.",
+          "type": "string",
+          "const": "rsd"
+        },
+        {
+          "description": "`alpha`.",
+          "type": "string",
+          "const": "rsd_fused"
+        }
+      ]
+    },
+    "GradientOperator": {
+      "description": "Choice of 3x3 gradient operator.",
+      "oneOf": [
+        {
+          "description": "Sobel 3x3 (weights 1-2-1). Standard, widely used.",
+          "type": "string",
+          "const": "Sobel"
+        },
+        {
+          "description": "Scharr 3x3 (weights 3-10-3). Better rotational symmetry than Sobel.",
+          "type": "string",
+          "const": "Scharr"
+        }
+      ]
+    },
+    "Rect": {
+      "description": "An axis-aligned integer rectangle in image pixel coordinates.",
+      "type": "object",
+      "properties": {
+        "x": {
+          "description": "Left edge (column) in pixels. `x + width` must not exceed the image width.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "x-unit": "px"
+        },
+        "y": {
+          "description": "Top edge (row) in pixels. `y + height` must not exceed the image height.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0,
+          "x-unit": "px"
+        },
+        "width": {
+          "description": "Width in pixels; must be at least 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "x-unit": "px"
+        },
+        "height": {
+          "description": "Height in pixels; must be at least 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "x-unit": "px"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    "DetectCirclesAdvanced": {
+      "description": "Advanced per-stage configuration for `DetectCirclesConfig`.",
+      "type": "object",
+      "properties": {
+        "frst": {
+          "description": "FRST voting tuning (alpha, gradient threshold, smoothing).\n\n`radii` and `polarity` are *not* part of this tuning: the pipeline takes\nthem from the top-level `radii` and `polarity` fields (see\n`FrstTuning::to_frst_config`).",
+          "$ref": "#/$defs/FrstTuning",
+          "default": {
+            "alpha": 2.0,
+            "gradient_threshold": 0.0,
+            "smoothing_factor": 0.5
+          }
+        },
+        "nms": {
+          "description": "Non-maximum suppression for proposal extraction.",
+          "$ref": "#/$defs/NmsConfig",
+          "default": {
+            "radius": 5,
+            "threshold": 0.0,
+            "max_detections": 1000
+          }
+        },
+        "scoring": {
+          "description": "Support scoring configuration.",
+          "$ref": "#/$defs/ScoringConfig",
+          "default": {
+            "num_angular_samples": 64,
+            "annulus_margin": 0.3,
+            "min_samples": 8
+          }
+        },
+        "refinement": {
+          "description": "Iterative circle refinement configuration.",
+          "$ref": "#/$defs/CircleRefineConfig",
+          "default": {
+            "max_iterations": 10,
+            "convergence_tol": 0.1,
+            "max_center_drift": 0.5,
+            "advanced": {
+              "annulus_margin": 0.3,
+              "gradient_threshold": 0.0001,
+              "num_angular_samples": 64
+            }
+          }
+        }
+      }
+    },
+    "FrstTuning": {
+      "description": "FRST voting knobs *excluding* `radii` and `polarity`.",
+      "type": "object",
+      "properties": {
+        "alpha": {
+          "description": "Radial strictness exponent (alpha); must be at least 0. Higher values\nrequire more consistent orientation evidence. Default: 2.0.",
+          "type": "number",
+          "format": "float",
+          "minimum": 0.0,
+          "default": 2.0
+        },
+        "gradient_threshold": {
+          "description": "Minimum gradient magnitude to participate in voting. Pixels with\n`|g| < gradient_threshold` are skipped. Default: 0.0 (all pixels vote).\n\nMagnitudes scale with the input's value range (Sobel/Scharr units of\nthe raw pixel values), so a threshold tuned for 8-bit data is ~256x too\nsmall for raw 16-bit data.",
+          "type": "number",
+          "format": "float",
+          "minimum": 0.0,
+          "default": 0.0
+        },
+        "smoothing_factor": {
+          "description": "Standard deviation of the Gaussian smoothing kernel applied per-radius,\nrelative to the radius: `sigma = smoothing_factor * radius`; must be\ngreater than 0. Default: 0.5.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5,
+          "exclusiveMinimum": 0.0
+        }
+      }
+    },
+    "NmsConfig": {
+      "description": "Configuration for non-maximum suppression.",
+      "type": "object",
+      "properties": {
+        "radius": {
+          "description": "Suppression radius in pixels (half-window size); must be at least 1.\n\nA peak must be the largest value within this distance.\nThe window `2 * radius + 1` must fit inside the image, otherwise no\nproposals are returned.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "default": 5,
+          "x-unit": "px"
+        },
+        "threshold": {
+          "description": "Minimum response value for a pixel to be considered a candidate.\n\nUnits are those of the voting response map, not pixels.",
+          "type": "number",
+          "format": "float",
+          "default": 0.0
+        },
+        "max_detections": {
+          "description": "Maximum number of proposals kept after suppression (budget cap); must be at least 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "default": 1000
+        }
+      }
+    },
+    "ScoringConfig": {
+      "description": "Configuration for support scoring.",
+      "type": "object",
+      "properties": {
+        "num_angular_samples": {
+          "description": "Number of points sampled along the contour; 4 to 4096.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 4,
+          "maximum": 4096,
+          "default": 64
+        },
+        "annulus_margin": {
+          "description": "How far from the hypothesized contour its edge may lie, as a fraction of\nthe radius; must be greater than 0 and at most 1. The strongest edge\nwithin the margin is scored.",
+          "type": "number",
+          "format": "float",
+          "maximum": 1.0,
+          "default": 0.3,
+          "exclusiveMinimum": 0.0
+        },
+        "min_samples": {
+          "description": "Minimum number of contour points with a gradient; a hypothesis with fewer\nis flagged degenerate. Must be at least 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "maximum": 4096,
+          "default": 8
+        }
+      }
+    },
+    "CircleRefineConfig": {
+      "description": "Configuration for iterative circle refinement.",
+      "type": "object",
+      "properties": {
+        "max_iterations": {
+          "description": "Maximum number of refinement iterations; must be at least 1.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "default": 10
+        },
+        "convergence_tol": {
+          "description": "Convergence tolerance: stop when both the center and the radius\nmove by less than this (pixels); must be greater than 0.",
+          "type": "number",
+          "format": "float",
+          "default": 0.1,
+          "exclusiveMinimum": 0.0,
+          "x-unit": "px"
+        },
+        "max_center_drift": {
+          "description": "Maximum allowed total center drift as a fraction of the initial radius;\nmust be greater than 0.\n\nIf the refined center moves farther than `max_center_drift * radius`\nfrom the initial center, refinement stops with `RefinementStatus::OutOfBounds`.",
+          "type": "number",
+          "format": "float",
+          "default": 0.5,
+          "exclusiveMinimum": 0.0
+        },
+        "advanced": {
+          "description": "Advanced acquisition and sampling knobs.",
+          "$ref": "#/$defs/CircleRefineAdvanced",
+          "default": {
+            "annulus_margin": 0.3,
+            "gradient_threshold": 0.0001,
+            "num_angular_samples": 64
+          }
+        }
+      }
+    },
+    "CircleRefineAdvanced": {
+      "description": "Advanced tuning knobs for `CircleRefineConfig`.",
+      "type": "object",
+      "properties": {
+        "annulus_margin": {
+          "description": "Fractional annulus margin around the hypothesized radius; must be\ngreater than 0. E.g., 0.3 searches the radius from `0.7*r` to `1.3*r` of\nthe initial `r`. The center is first fitted to that same band, then to one\nhalf as wide around the current `r`.",
+          "type": "number",
+          "format": "float",
+          "default": 0.3,
+          "exclusiveMinimum": 0.0
+        },
+        "gradient_threshold": {
+          "description": "Minimum gradient magnitude in the center fit; must be at least 0.",
+          "type": "number",
+          "format": "float",
+          "minimum": 0.0,
+          "default": 0.0001
+        },
+        "num_angular_samples": {
+          "description": "Number of angles at which the radius is measured; 4 to 4096.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 4,
+          "maximum": 4096,
+          "default": 64
+        }
+      }
+    },
+    "EllipseRefineConfig": {
+      "description": "Configuration for iterative ellipse refinement.",
+      "type": "object",
+      "properties": {
+        "max_iterations": {
+          "description": "Maximum refinement iterations; must be in 1..=1000.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 5
+        },
+        "convergence_tol": {
+          "description": "Convergence tolerance for center and axis updates (pixels); must be > 0.",
+          "type": "number",
+          "format": "float",
+          "default": 0.1,
+          "exclusiveMinimum": 0.0,
+          "x-unit": "px"
+        },
+        "max_center_shift_fraction": {
+          "description": "Maximum allowed center shift from the original seed, as a fraction of the seed\nradius; must be > 0.",
+          "type": "number",
+          "format": "float",
+          "default": 0.4,
+          "exclusiveMinimum": 0.0
+        },
+        "max_axis_ratio": {
+          "description": "Maximum allowed ellipse axis ratio; must be at least 1.",
+          "type": "number",
+          "format": "float",
+          "minimum": 1.0,
+          "default": 2.5
+        },
+        "advanced": {
+          "description": "Advanced edge-acquisition and sampling knobs.",
+          "$ref": "#/$defs/EllipseRefineAdvanced",
+          "default": {
+            "radial_center": {
+              "patch_radius": 12,
+              "gradient_threshold": 0.0001
+            },
+            "ray_count": 96,
+            "radial_search_inner": 0.6,
+            "radial_search_outer": 1.45,
+            "normal_search_half_width": 6.0,
+            "min_inlier_coverage": 0.6
+          }
+        }
+      }
+    },
+    "EllipseRefineAdvanced": {
+      "description": "Advanced tuning knobs for `EllipseRefineConfig`.",
+      "type": "object",
+      "properties": {
+        "radial_center": {
+          "description": "Radial center config for bounded seed stabilization.",
+          "$ref": "#/$defs/RadialCenterConfig",
+          "default": {
+            "patch_radius": 12,
+            "gradient_threshold": 0.0001
+          }
+        },
+        "ray_count": {
+          "description": "Number of angular sectors used for edge acquisition; must be in 16..=4096.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 16,
+          "maximum": 4096,
+          "default": 96
+        },
+        "radial_search_inner": {
+          "description": "Inner radius factor for the initial radial search; must be > 0.",
+          "type": "number",
+          "format": "float",
+          "default": 0.6,
+          "exclusiveMinimum": 0.0
+        },
+        "radial_search_outer": {
+          "description": "Outer radius factor for the initial radial search; must be at least\n`radial_search_inner` and at most 100.",
+          "type": "number",
+          "format": "float",
+          "maximum": 100.0,
+          "default": 1.45
+        },
+        "normal_search_half_width": {
+          "description": "Half-width of the normal-direction search window around the current ellipse\n(pixels); must be > 0.",
+          "type": "number",
+          "format": "float",
+          "default": 6.0,
+          "exclusiveMinimum": 0.0,
+          "x-unit": "px"
+        },
+        "min_inlier_coverage": {
+          "description": "Minimum sector coverage of accepted inliers; must be in 0..=1.",
+          "type": "number",
+          "format": "float",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.6
+        }
+      }
+    },
+    "RadialCenterConfig": {
+      "description": "Configuration for radial center refinement.",
+      "type": "object",
+      "properties": {
+        "patch_radius": {
+          "description": "Half-width of the patch around the seed (in pixels); must be at least 1.\nThe full patch is `(2*patch_radius+1)²`.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 1,
+          "default": 12,
+          "x-unit": "px"
+        },
+        "gradient_threshold": {
+          "description": "Minimum gradient magnitude to include a pixel in the fit; must be at\nleast 0.\n\nMagnitudes scale with the input's value range, so the threshold is\nbit-depth dependent (see `gradient_threshold` of the FRST tuning).",
+          "type": "number",
+          "format": "float",
+          "minimum": 0.0,
+          "default": 0.0001
+        }
+      }
+    }
+  }
+}

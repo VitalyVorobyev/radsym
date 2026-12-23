@@ -2,7 +2,9 @@ use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
 
-use radsym_wasm::RadSymProcessor;
+use radsym_wasm::{
+    RadSymProcessor, circle_columns, detailed_circle_columns, ellipse_columns, proposal_columns,
+};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -496,18 +498,6 @@ fn test_rsd_response_fused_dimensions() {
 }
 
 #[wasm_bindgen_test]
-fn test_frst_response_fused_dimensions() {
-    let size = 64;
-    let pixels = synthetic_disk_rgba(size, 32.0, 32.0, 10.0);
-
-    let mut processor = RadSymProcessor::new();
-    let response = processor
-        .frst_response_fused(&pixels, size, size)
-        .expect("frst_response_fused should succeed");
-    assert_eq!(response.length() as usize, size * size);
-}
-
-#[wasm_bindgen_test]
 fn test_rsd_differs_from_frst() {
     let (w, h, gray) = synthetic_ringgrid();
     let rgba = gray_to_rgba(&gray);
@@ -555,7 +545,7 @@ fn test_response_heatmap_all_algorithms() {
     let pixels = synthetic_disk_rgba(size, 32.0, 32.0, 10.0);
 
     let mut processor = RadSymProcessor::new();
-    for algo in &["frst", "frst_fused", "rsd", "rsd_fused"] {
+    for algo in &["frst", "rsd", "rsd_fused"] {
         let heatmap = processor
             .response_heatmap(&pixels, size, size, algo, "hot")
             .unwrap_or_else(|_| panic!("response_heatmap({algo}) should succeed"));
@@ -616,4 +606,63 @@ fn test_detect_ellipses() {
         .detect_ellipses(&rgba, size, size, Some(1.4))
         .unwrap();
     assert_eq!(limited.length(), 0);
+}
+
+#[wasm_bindgen_test]
+fn test_columns_name_every_value() {
+    let size = 64;
+    let pixels = synthetic_disk_rgba(size, 32.0, 32.0, 10.0);
+    let mut p = RadSymProcessor::new();
+    p.set_radii(&[9, 10, 11]);
+    p.set_polarity("bright").unwrap();
+    p.set_max_detections(1);
+
+    let rows = [
+        (p.detect_circles(&pixels, size, size), circle_columns()),
+        (
+            p.detect_circles_detailed(&pixels, size, size),
+            detailed_circle_columns(),
+        ),
+        (
+            p.detect_ellipses(&pixels, size, size, None),
+            ellipse_columns(),
+        ),
+        (
+            p.extract_proposals(&pixels, size, size, "frst"),
+            proposal_columns(),
+        ),
+    ];
+    for (row, columns) in rows {
+        assert_eq!(row.unwrap().length() as usize, columns.len(), "{columns:?}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn test_ellipse_config_limits_the_axis_ratio() {
+    let size = 128;
+    let gray: Vec<u8> = (0..size * size)
+        .map(|i| {
+            let (dx, dy) = ((i % size) as f32 - 61.3, (i / size) as f32 - 57.8);
+            if (dx / 24.0).hypot(dy / 14.0) <= 1.0 {
+                200
+            } else {
+                20
+            }
+        })
+        .collect();
+    let pixels = gray_to_rgba(&gray);
+    let mut p = RadSymProcessor::new();
+    let mut found = |ratio: f32| {
+        p.set_ellipse_config_json(&format!(
+            r#"{{"search": {{"radii": [14, 16, 18, 20, 22], "polarity": "Bright"}},
+                "refinement": {{"max_axis_ratio": {ratio}}}}}"#
+        ))
+        .unwrap();
+        p.detect_ellipses(&pixels, size, size, None)
+            .unwrap()
+            .to_vec()
+    };
+    let ellipse = found(2.5);
+    assert!((ellipse[2] - 24.0).abs() < 0.3 && (ellipse[3] - 14.0).abs() < 0.3);
+    assert!(found(1.2).chunks(8).all(|e| e[2] / e[3] <= 1.21));
 }

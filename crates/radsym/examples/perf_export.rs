@@ -34,10 +34,10 @@ use radsym::{
     Circle, CircleDetection, DetectCirclesConfig, Ellipse, EllipseRefineConfig, FrstConfig,
     Homography, HomographyEllipseRefineConfig, OwnedImage, PixelCoord, RadialCenterConfig,
     RsdConfig, compute_gradient, detect_circles, detect_circles_with_diagnostics,
-    extract_proposals, frst_response, frst_response_fused, load_grayscale,
-    radial_center_refine_from_gradient, rectified_circle_to_image_ellipse, refine_circle,
-    refine_ellipse, refine_ellipse_homography, rsd_response, rsd_response_fused, save_diagnostic,
-    score_circle_support_detailed, sobel_gradient,
+    extract_proposals, frst_response, load_grayscale, radial_center_refine_from_gradient,
+    rectified_circle_to_image_ellipse, refine_circle, refine_ellipse, refine_ellipse_homography,
+    rsd_response, rsd_response_fused, save_diagnostic, score_circle_support_detailed,
+    sobel_gradient,
 };
 
 // The publishable surface-hole case reuses the exact pyramid + ellipse pipeline
@@ -756,13 +756,6 @@ fn throughput_rows() -> Throughput {
             }),
         );
         push(
-            "frst",
-            "fused",
-            time_call_ms(reps, warmup, || {
-                frst_response_fused(black_box(&gradient), black_box(&frst_cfg)).unwrap()
-            }),
-        );
-        push(
             "rsd",
             "unfused",
             time_call_ms(reps, warmup, || {
@@ -781,8 +774,8 @@ fn throughput_rows() -> Throughput {
     Throughput {
         desc: "Voting-backend throughput on synthetic disks (radii [5,7,9,11,13], \
                gradient precomputed, single-thread). FRST keeps the orientation+alpha \
-               term; RSD and the fused variants drop work for speed. detect_circles uses \
-               FRST-unfused."
+               term; RSD and fused RSD drop work for speed. detect_circles uses \
+               FRST by default."
             .to_string(),
         rows,
     }

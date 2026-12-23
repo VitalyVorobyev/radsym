@@ -2,7 +2,7 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 
 use radsym::core::gradient::sobel_gradient;
 use radsym::core::image_view::OwnedImage;
-use radsym::propose::frst::{FrstConfig, frst_response, frst_response_fused};
+use radsym::propose::frst::{FrstConfig, frst_response};
 
 /// Create a synthetic image with a bright disk at center.
 fn make_disk_image(size: usize) -> OwnedImage<u8> {
@@ -91,60 +91,5 @@ fn bench_frst_large_radii(c: &mut Criterion) {
     });
 }
 
-fn bench_frst_fused(c: &mut Criterion) {
-    let mut config = FrstConfig::default();
-    config.radii = vec![5, 7, 9, 11, 13];
-
-    let mut group = c.benchmark_group("frst_fused");
-
-    for &size in &[256, 512, 1024] {
-        let image = make_disk_image(size);
-        let gradient = sobel_gradient(&image.view()).unwrap();
-
-        group.throughput(Throughput::Elements((size * size) as u64));
-        group.bench_with_input(BenchmarkId::from_parameter(size), &gradient, |b, grad| {
-            b.iter(|| frst_response_fused(grad, &config).unwrap());
-        });
-    }
-
-    group.finish();
-}
-
-fn bench_frst_fused_large_radii(c: &mut Criterion) {
-    let w = 256;
-    let h = 192;
-    let mut config = FrstConfig::default();
-    config.radii = vec![20, 25, 30, 36, 41];
-    config.smoothing_factor = 0.5;
-    config.gradient_threshold = 1.5;
-
-    let cx = w as f32 / 2.0;
-    let cy = h as f32 / 2.0;
-    let r = 30.0;
-    let mut data = vec![0u8; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let dx = x as f32 - cx;
-            let dy = y as f32 - cy;
-            if (dx * dx + dy * dy).sqrt() <= r {
-                data[y * w + x] = 255;
-            }
-        }
-    }
-    let image = OwnedImage::from_vec(data, w, h).unwrap();
-    let gradient = sobel_gradient(&image.view()).unwrap();
-
-    c.bench_function("frst_fused_large_radii_256x192", |b| {
-        b.iter(|| frst_response_fused(&gradient, &config).unwrap());
-    });
-}
-
-criterion_group!(
-    benches,
-    bench_frst,
-    bench_gradient,
-    bench_frst_large_radii,
-    bench_frst_fused,
-    bench_frst_fused_large_radii,
-);
+criterion_group!(benches, bench_frst, bench_gradient, bench_frst_large_radii,);
 criterion_main!(benches);

@@ -37,8 +37,8 @@ maturin develop --release --manifest-path crates/radsym-py/Cargo.toml
 ## What it exposes
 
 - Sobel gradient computation
-- FRST and RSD proposal generation, including the fused single-pass variants
-  `frst_response_fused` and `rsd_response_fused`
+- FRST and RSD proposal generation, including the fused single-pass variant
+  `rsd_response_fused`
 - proposal extraction and homography-aware reranking
 - circle and ellipse support scoring
 - circle, ellipse, and radial-center refinement
@@ -61,8 +61,8 @@ maturin develop --release --manifest-path crates/radsym-py/Cargo.toml
 
 See `examples/detect_ringgrid.py` and `examples/detect_surf_hole.py` for
 end-to-end demo scripts built on the local extension module, plus the
-`detect_ringgrid_frst.py`, `detect_ringgrid_frst_fused.py`, and
-`detect_ringgrid_rsd_fused.py` proposal-generator variants.
+`detect_ringgrid_frst.py` and `detect_ringgrid_rsd_fused.py` proposal-generator
+variants.
 
 ## License
 

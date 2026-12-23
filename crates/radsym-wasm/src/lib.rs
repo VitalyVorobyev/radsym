@@ -4,14 +4,15 @@
 //! typed-array inputs/outputs. All methods accept RGBA pixel data from
 //! `canvas.getImageData()` and return `Float32Array` or `Uint8Array`.
 
+use serde::{Serialize, de::DeserializeOwned};
 use wasm_bindgen::prelude::*;
 
 use radsym::diagnostics::{Colormap, response_heatmap};
 use radsym::{
-    DetectCirclesConfig, DetectEllipsesConfig, FrstConfig, GradientOperator, ImageView, Polarity,
-    Proposer, RefinementStatus, RsdConfig, Uncertainty, compute_gradient, detect_circles,
-    detect_circles_with_diagnostics, detect_ellipses, extract_proposals, frst_response,
-    frst_response_fused, rsd_response, rsd_response_fused,
+    DetectCirclesConfig, DetectEllipsesConfig, EllipseRefineConfig, FrstConfig, GradientField,
+    GradientOperator, ImageView, Polarity, Proposer, RefinementStatus, ResponseMap, RsdConfig,
+    Uncertainty, compute_gradient, detect_circles, detect_circles_with_diagnostics,
+    detect_ellipses, extract_proposals, frst_response, rsd_response, rsd_response_fused,
 };
 
 // ---------------------------------------------------------------------------
@@ -30,17 +31,17 @@ fn js_error(message: &str) -> JsValue {
     js_sys::Error::new(message).into()
 }
 
-/// Parse a JSON document into a [`DetectCirclesConfig`].
+/// Parse a JSON document into a config.
 ///
 /// Missing fields fall back to their defaults (the config is deserialized with
 /// `serde(default)`), so a partial document such as `{"radii": [8, 10]}` is
 /// valid. Ill-typed fields are errors; unknown fields are ignored.
-fn parse_config_json(json: &str) -> Result<DetectCirclesConfig, String> {
+fn parse_config_json<T: DeserializeOwned>(json: &str) -> Result<T, String> {
     serde_json::from_str(json).map_err(|e| format!("invalid config JSON: {e}"))
 }
 
-/// Serialize a [`DetectCirclesConfig`] to compact JSON.
-fn config_to_json(config: &DetectCirclesConfig) -> Result<String, String> {
+/// Serialize a config to compact JSON.
+fn config_to_json(config: &impl Serialize) -> Result<String, String> {
     serde_json::to_string(config).map_err(|e| format!("cannot serialize config: {e}"))
 }
 
@@ -97,6 +98,72 @@ pub fn default_config_json() -> Result<String, JsValue> {
     config_to_json(&DetectCirclesConfig::default()).map_err(|e| js_error(&e))
 }
 
+/// The default configuration of `detect_ellipses` as a JSON string.
+///
+/// It has the parts `search`, which is a circle config, and `refinement`. The JSON
+/// shape is described by `schemas/detect_ellipses_config.json`.
+#[wasm_bindgen]
+pub fn default_ellipse_config_json() -> Result<String, JsValue> {
+    config_to_json(&DetectEllipsesConfig::default()).map_err(|e| js_error(&e))
+}
+
+// ---------------------------------------------------------------------------
+// Result columns
+// ---------------------------------------------------------------------------
+
+const CIRCLE_COLUMNS: [&str; 4] = ["x", "y", "radius", "score"];
+const DETAILED_CIRCLE_COLUMNS: [&str; 9] = [
+    "x",
+    "y",
+    "radius",
+    "score",
+    "ringness",
+    "coverage",
+    "status",
+    "center_sigma",
+    "radius_sigma",
+];
+const ELLIPSE_COLUMNS: [&str; 8] = [
+    "x",
+    "y",
+    "semi_major",
+    "semi_minor",
+    "angle",
+    "score",
+    "center_sigma",
+    "radius_sigma",
+];
+const PROPOSAL_COLUMNS: [&str; 3] = ["x", "y", "score"];
+
+fn names(columns: &[&str]) -> Vec<String> {
+    columns.iter().map(|&c| c.to_owned()).collect()
+}
+
+/// Column names of the rows of `detect_circles`. Their number is the row length.
+#[wasm_bindgen]
+pub fn circle_columns() -> Vec<String> {
+    names(&CIRCLE_COLUMNS)
+}
+
+/// Column names of the rows of `detect_circles_detailed` and
+/// `detect_circles_detailed_with`. Their number is the row length.
+#[wasm_bindgen]
+pub fn detailed_circle_columns() -> Vec<String> {
+    names(&DETAILED_CIRCLE_COLUMNS)
+}
+
+/// Column names of the rows of `detect_ellipses`. Their number is the row length.
+#[wasm_bindgen]
+pub fn ellipse_columns() -> Vec<String> {
+    names(&ELLIPSE_COLUMNS)
+}
+
+/// Column names of the rows of `extract_proposals`. Their number is the row length.
+#[wasm_bindgen]
+pub fn proposal_columns() -> Vec<String> {
+    names(&PROPOSAL_COLUMNS)
+}
+
 // ---------------------------------------------------------------------------
 // RadSymProcessor
 // ---------------------------------------------------------------------------
@@ -111,11 +178,13 @@ pub fn default_config_json() -> Result<String, JsValue> {
 /// | Method | Algorithm | Description |
 /// |--------|-----------|-------------|
 /// | `frst_response` | FRST | Multi-radius with orientation accumulator |
-/// | `frst_response_fused` | FRST (fused) | Single-pass FRST; faster, different peaks |
 /// | `rsd_response` | RSD | Magnitude-only voting |
 /// | `rsd_response_fused` | RSD (fused) | Single-pass RSD; faster, different peaks |
 ///
 /// ## Output formats
+///
+/// `circle_columns()`, `detailed_circle_columns()`, `ellipse_columns()` and
+/// `proposal_columns()` return the field names.
 ///
 /// | Method | Type | Stride | Fields |
 /// |--------|------|--------|--------|
@@ -131,6 +200,7 @@ pub fn default_config_json() -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub struct RadSymProcessor {
     config: DetectCirclesConfig,
+    ellipse_refinement: EllipseRefineConfig,
     gray_buf: Vec<u8>,
 }
 
@@ -149,6 +219,7 @@ impl RadSymProcessor {
     pub fn new() -> Self {
         Self {
             config: DetectCirclesConfig::default(),
+            ellipse_refinement: EllipseRefineConfig::default(),
             gray_buf: Vec::new(),
         }
     }
@@ -163,11 +234,12 @@ impl RadSymProcessor {
         let config = parse_config_json(json).map_err(|e| js_error(&e))?;
         Ok(Self {
             config,
-            gray_buf: Vec::new(),
+            ..Self::new()
         })
     }
 
-    /// Replace the whole configuration from a JSON document.
+    /// Replace the whole configuration, except the ellipse refinement, from a JSON
+    /// document.
     ///
     /// Same semantics as [`with_config_json`](Self::with_config_json): missing
     /// fields take their defaults (they do *not* keep the previous values).
@@ -181,6 +253,25 @@ impl RadSymProcessor {
     /// through the `set_*` methods.
     pub fn config_json(&self) -> Result<String, JsValue> {
         config_to_json(&self.config).map_err(|e| js_error(&e))
+    }
+
+    /// Replace the configuration of `detect_ellipses` from a JSON document.
+    ///
+    /// Its `search` part is the configuration that
+    /// [`set_config_json`](Self::set_config_json) and the `set_*` methods change, and
+    /// is shared with the circle methods. Missing fields take their defaults. On error
+    /// the current configuration is left unchanged. See
+    /// [`default_ellipse_config_json`] for the shape.
+    pub fn set_ellipse_config_json(&mut self, json: &str) -> Result<(), JsValue> {
+        let config: DetectEllipsesConfig = parse_config_json(json).map_err(|e| js_error(&e))?;
+        self.config = config.search;
+        self.ellipse_refinement = config.refinement;
+        Ok(())
+    }
+
+    /// The current configuration of `detect_ellipses` as a JSON string.
+    pub fn ellipse_config_json(&self) -> Result<String, JsValue> {
+        config_to_json(&self.ellipse_config()).map_err(|e| js_error(&e))
     }
 
     // -- Full pipeline methods ----------------------------------------------
@@ -233,7 +324,7 @@ impl RadSymProcessor {
     /// [`detect_circles_detailed`](Self::detect_circles_detailed) with a proposal
     /// algorithm other than the configured one.
     ///
-    /// `algorithm` is one of `"frst"`, `"frst_fused"`, `"rsd"`, or `"rsd_fused"`.
+    /// `algorithm` is one of `"frst"`, `"rsd"`, or `"rsd_fused"`.
     pub fn detect_circles_detailed_with(
         &mut self,
         pixels: &[u8],
@@ -252,7 +343,10 @@ impl RadSymProcessor {
     ///
     /// Uses the same configuration as [`detect_circles`](Self::detect_circles),
     /// with `radii` as the mean radii; its circle refinement settings are not
-    /// used. `max_axis_ratio` limits how elongated the ellipses may be (default 2.5).
+    /// used. The ellipse refinement is set with
+    /// [`set_ellipse_config_json`](Self::set_ellipse_config_json). `max_axis_ratio`
+    /// limits how elongated the ellipses may be, instead of the configured limit
+    /// (default 2.5).
     ///
     /// Returns a `Float32Array` with stride 8:
     /// `[x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]`.
@@ -266,7 +360,7 @@ impl RadSymProcessor {
         height: usize,
         max_axis_ratio: Option<f32>,
     ) -> Result<js_sys::Float32Array, JsValue> {
-        let mut config = DetectEllipsesConfig::from(self.config.clone());
+        let mut config = self.ellipse_config();
         if let Some(ratio) = max_axis_ratio {
             config.refinement.max_axis_ratio = ratio;
         }
@@ -300,26 +394,6 @@ impl RadSymProcessor {
         let gradient = compute_gradient(&view, self.config.gradient_operator).map_err(to_js_err)?;
 
         let response = frst_response(&gradient, &self.frst_config()).map_err(to_js_err)?;
-
-        let data = response.response().data();
-        Ok(js_sys::Float32Array::from(data))
-    }
-
-    /// Compute the fused FRST response map (single-pass multi-radius voting).
-    ///
-    /// Faster than `frst_response` for large radius sets. Returns a
-    /// `Float32Array` of length `width * height` (row-major).
-    pub fn frst_response_fused(
-        &mut self,
-        pixels: &[u8],
-        width: usize,
-        height: usize,
-    ) -> Result<js_sys::Float32Array, JsValue> {
-        rgba_to_gray(pixels, width, height, &mut self.gray_buf)?;
-        let view = ImageView::from_slice(&self.gray_buf, width, height).map_err(to_js_err)?;
-        let gradient = compute_gradient(&view, self.config.gradient_operator).map_err(to_js_err)?;
-
-        let response = frst_response_fused(&gradient, &self.frst_config()).map_err(to_js_err)?;
 
         let data = response.response().data();
         Ok(js_sys::Float32Array::from(data))
@@ -370,8 +444,7 @@ impl RadSymProcessor {
 
     /// Compute a colorized response heatmap.
     ///
-    /// `algorithm` must be one of `"frst"`, `"frst_fused"`, `"rsd"`, or
-    /// `"rsd_fused"`.
+    /// `algorithm` must be one of `"frst"`, `"rsd"`, or `"rsd_fused"`.
     /// `colormap` must be one of `"jet"`, `"hot"`, or `"magma"`.
     ///
     /// Returns a `Uint8Array` of RGBA pixels (length `width * height * 4`).
@@ -389,19 +462,7 @@ impl RadSymProcessor {
         let view = ImageView::from_slice(&self.gray_buf, width, height).map_err(to_js_err)?;
         let gradient = compute_gradient(&view, self.config.gradient_operator).map_err(to_js_err)?;
 
-        let response = match algorithm {
-            "frst" => frst_response(&gradient, &self.frst_config()).map_err(to_js_err)?,
-            "frst_fused" => {
-                frst_response_fused(&gradient, &self.frst_config()).map_err(to_js_err)?
-            }
-            "rsd" => rsd_response(&gradient, &self.rsd_config()).map_err(to_js_err)?,
-            "rsd_fused" => rsd_response_fused(&gradient, &self.rsd_config()).map_err(to_js_err)?,
-            _ => {
-                return Err(JsValue::from_str(&format!(
-                    "unknown algorithm \"{algorithm}\": expected \"frst\", \"frst_fused\", \"rsd\", or \"rsd_fused\""
-                )));
-            }
-        };
+        let response = self.response(&gradient, parse_proposer(algorithm)?)?;
 
         let heatmap = response_heatmap(response.response(), cmap);
         Ok(heatmap.into_data())
@@ -411,8 +472,7 @@ impl RadSymProcessor {
 
     /// Extract seed proposals via NMS from a response map.
     ///
-    /// `algorithm` must be one of `"frst"`, `"frst_fused"`, `"rsd"`, or
-    /// `"rsd_fused"`.
+    /// `algorithm` must be one of `"frst"`, `"rsd"`, or `"rsd_fused"`.
     ///
     /// Returns a `Float32Array` with stride 3: `[x, y, score, ...]` per
     /// proposal, sorted by descending score.
@@ -427,19 +487,7 @@ impl RadSymProcessor {
         let view = ImageView::from_slice(&self.gray_buf, width, height).map_err(to_js_err)?;
         let gradient = compute_gradient(&view, self.config.gradient_operator).map_err(to_js_err)?;
 
-        let response = match algorithm {
-            "frst" => frst_response(&gradient, &self.frst_config()).map_err(to_js_err)?,
-            "frst_fused" => {
-                frst_response_fused(&gradient, &self.frst_config()).map_err(to_js_err)?
-            }
-            "rsd" => rsd_response(&gradient, &self.rsd_config()).map_err(to_js_err)?,
-            "rsd_fused" => rsd_response_fused(&gradient, &self.rsd_config()).map_err(to_js_err)?,
-            _ => {
-                return Err(JsValue::from_str(&format!(
-                    "unknown algorithm \"{algorithm}\": expected \"frst\", \"frst_fused\", \"rsd\", or \"rsd_fused\""
-                )));
-            }
-        };
+        let response = self.response(&gradient, parse_proposer(algorithm)?)?;
 
         let proposals =
             extract_proposals(&response, &self.config.advanced.nms, self.config.polarity);
@@ -580,6 +628,13 @@ impl RadSymProcessor {
         Ok(())
     }
 
+    /// Set the voting algorithm of the detection methods: `"frst"`, `"rsd"`, or
+    /// `"rsd_fused"`. Default: `"frst"`.
+    pub fn set_proposer(&mut self, algorithm: &str) -> Result<(), JsValue> {
+        self.config.proposer = parse_proposer(algorithm)?;
+        Ok(())
+    }
+
     /// Set the approximate expected radius. Default: 10.0.
     pub fn set_radius_hint(&mut self, radius: f32) {
         self.config.radius_hint = radius;
@@ -610,6 +665,26 @@ impl RadSymProcessor {
 // ---------------------------------------------------------------------------
 
 impl RadSymProcessor {
+    fn ellipse_config(&self) -> DetectEllipsesConfig {
+        let mut config = DetectEllipsesConfig::from(self.config.clone());
+        config.refinement = self.ellipse_refinement.clone();
+        config
+    }
+
+    fn response(
+        &self,
+        gradient: &GradientField,
+        proposer: Proposer,
+    ) -> Result<ResponseMap, JsValue> {
+        match proposer {
+            Proposer::Frst => frst_response(gradient, &self.frst_config()),
+            Proposer::Rsd => rsd_response(gradient, &self.rsd_config()),
+            Proposer::RsdFused => rsd_response_fused(gradient, &self.rsd_config()),
+            _ => unreachable!("`parse_proposer` returns the proposers above"),
+        }
+        .map_err(to_js_err)
+    }
+
     fn frst_config(&self) -> FrstConfig {
         frst_config(&self.config)
     }
@@ -644,11 +719,10 @@ fn rsd_config(config: &DetectCirclesConfig) -> RsdConfig {
 fn parse_proposer(name: &str) -> Result<Proposer, JsValue> {
     match name {
         "frst" => Ok(Proposer::Frst),
-        "frst_fused" => Ok(Proposer::FrstFused),
         "rsd" => Ok(Proposer::Rsd),
         "rsd_fused" => Ok(Proposer::RsdFused),
         _ => Err(JsValue::from_str(&format!(
-            "unknown algorithm \"{name}\": expected \"frst\", \"frst_fused\", \"rsd\", or \"rsd_fused\""
+            "unknown algorithm \"{name}\": expected \"frst\", \"rsd\", or \"rsd_fused\""
         ))),
     }
 }
@@ -658,7 +732,7 @@ fn sigmas(uncertainty: Option<Uncertainty>) -> (f32, f32) {
     uncertainty.map_or((f32::NAN, f32::NAN), |u| (u.center_sigma(), u.radius_sigma))
 }
 
-/// Run the pipeline and pack the detections into the stride-8 layout of
+/// Run the pipeline and pack the detections into the row layout of
 /// `detect_circles_detailed`.
 fn detect_detailed(
     image: &ImageView<'_, u8>,
@@ -685,7 +759,7 @@ fn detect_detailed(
         .collect())
 }
 
-/// Numeric refinement status of the stride-8 detection layout.
+/// Numeric refinement status, the `status` column.
 fn status_code(status: RefinementStatus) -> f32 {
     match status {
         RefinementStatus::Converged => 0.0,
@@ -713,12 +787,7 @@ mod tests {
         assert_eq!(gray, (0..=255).collect::<Vec<u8>>());
     }
 
-    const PROPOSERS: [Proposer; 4] = [
-        Proposer::Frst,
-        Proposer::FrstFused,
-        Proposer::Rsd,
-        Proposer::RsdFused,
-    ];
+    const PROPOSERS: [Proposer; 3] = [Proposer::Frst, Proposer::Rsd, Proposer::RsdFused];
 
     /// Two discs of radius 10, at (40, 40) and (120, 60) in a 160x100 image.
     fn two_discs() -> Vec<u8> {
@@ -741,7 +810,7 @@ mod tests {
         let image = ImageView::from_slice(&data, 160, 100).unwrap();
         let config = DetectCirclesConfig::for_radii([9, 10, 11]).polarity(Polarity::Bright);
         let near = |flat: &[f32], x: f32, y: f32| {
-            flat.chunks(9)
+            flat.chunks(DETAILED_CIRCLE_COLUMNS.len())
                 .any(|d| (d[0] - x).hypot(d[1] - y) < 0.5 && (d[2] - 10.0).abs() < 0.5)
         };
         for proposer in PROPOSERS {
@@ -754,7 +823,8 @@ mod tests {
             let some = detect_detailed(&image, &cropped.proposer(proposer)).unwrap();
             assert!(near(&some, 120.0, 60.0), "{proposer:?}: {some:?}");
             assert!(
-                some.chunks(9).all(|d| d[0] >= 80.0),
+                some.chunks(DETAILED_CIRCLE_COLUMNS.len())
+                    .all(|d| d[0] >= 80.0),
                 "{proposer:?}: {some:?}"
             );
         }
@@ -785,13 +855,14 @@ mod tests {
     #[test]
     fn default_config_json_round_trips() {
         let json = config_to_json(&DetectCirclesConfig::default()).unwrap();
-        let parsed = parse_config_json(&json).unwrap();
+        let parsed: DetectCirclesConfig = parse_config_json(&json).unwrap();
         assert_eq!(as_value(&parsed), as_value(&DetectCirclesConfig::default()));
     }
 
     #[test]
     fn partial_json_takes_defaults() {
-        let parsed = parse_config_json(r#"{"radii": [4, 6], "polarity": "Bright"}"#).unwrap();
+        let parsed: DetectCirclesConfig =
+            parse_config_json(r#"{"radii": [4, 6], "polarity": "Bright"}"#).unwrap();
         assert_eq!(parsed.radii, vec![4, 6]);
         assert_eq!(parsed.polarity, Polarity::Bright);
         assert_eq!(
@@ -802,11 +873,12 @@ mod tests {
 
     #[test]
     fn invalid_json_reports_a_useful_message() {
-        let err = parse_config_json("{not json").unwrap_err();
+        let err = parse_config_json::<DetectCirclesConfig>("{not json").unwrap_err();
         assert!(err.starts_with("invalid config JSON:"), "{err}");
-        let err = parse_config_json(r#"{"polarity": "Sideways"}"#).unwrap_err();
+        let err =
+            parse_config_json::<DetectCirclesConfig>(r#"{"polarity": "Sideways"}"#).unwrap_err();
         assert!(err.contains("Sideways") || err.contains("variant"), "{err}");
-        let err = parse_config_json(r#"{"radii": "ten"}"#).unwrap_err();
+        let err = parse_config_json::<DetectCirclesConfig>(r#"{"radii": "ten"}"#).unwrap_err();
         assert!(err.contains("invalid type"), "{err}");
     }
 
@@ -836,5 +908,19 @@ mod tests {
             p.config.advanced.nms.max_detections,
             DetectCirclesConfig::default().advanced.nms.max_detections
         );
+    }
+
+    #[test]
+    fn ellipse_config_json_shares_the_search() {
+        let mut p = RadSymProcessor::new();
+        let json = r#"{"search": {"radii": [6]}, "refinement": {"max_axis_ratio": 4.0}}"#;
+        p.set_ellipse_config_json(json).unwrap();
+        p.set_radii(&[7]);
+        p.set_config_json(r#"{"radii": [8]}"#).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&p.ellipse_config_json().unwrap()).unwrap();
+        assert_eq!(value["search"]["radii"], serde_json::json!([8]));
+        assert_eq!(value["refinement"]["max_axis_ratio"], 4.0);
+        assert_eq!(value["refinement"]["max_iterations"], 5);
     }
 }

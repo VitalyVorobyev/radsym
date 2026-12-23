@@ -58,15 +58,22 @@ struct HypothesisFit {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct EllipseRefineConfig {
-    /// Maximum refinement iterations.
+    /// Maximum refinement iterations; must be in 1..=1000.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 1000)))]
     pub max_iterations: usize,
-    /// Convergence tolerance for center and axis updates (pixels).
+    /// Convergence tolerance for center and axis updates (pixels); must be > 0.
+    #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
+    #[cfg_attr(feature = "schemars", schemars(extend("x-unit" = "px")))]
     pub convergence_tol: Scalar,
-    /// Maximum allowed center shift from the original seed, as a fraction of the seed radius.
+    /// Maximum allowed center shift from the original seed, as a fraction of the seed
+    /// radius; must be > 0.
+    #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     pub max_center_shift_fraction: Scalar,
-    /// Maximum allowed ellipse axis ratio.
+    /// Maximum allowed ellipse axis ratio; must be at least 1.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 1.0)))]
     pub max_axis_ratio: Scalar,
     /// Advanced edge-acquisition and sampling knobs.
     pub advanced: EllipseRefineAdvanced,
@@ -82,19 +89,28 @@ pub struct EllipseRefineConfig {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[non_exhaustive]
 pub struct EllipseRefineAdvanced {
     /// Radial center config for bounded seed stabilization.
     pub radial_center: RadialCenterConfig,
-    /// Number of angular sectors used for edge acquisition.
+    /// Number of angular sectors used for edge acquisition; must be in 16..=4096.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 16, max = 4096)))]
     pub ray_count: usize,
-    /// Inner radius factor for the initial radial search.
+    /// Inner radius factor for the initial radial search; must be > 0.
+    #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     pub radial_search_inner: Scalar,
-    /// Outer radius factor for the initial radial search.
+    /// Outer radius factor for the initial radial search; must be at least
+    /// `radial_search_inner` and at most 100.
+    #[cfg_attr(feature = "schemars", schemars(range(max = 100.0)))]
     pub radial_search_outer: Scalar,
-    /// Half-width of the normal-direction search window around the current ellipse.
+    /// Half-width of the normal-direction search window around the current ellipse
+    /// (pixels); must be > 0.
+    #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
+    #[cfg_attr(feature = "schemars", schemars(extend("x-unit" = "px")))]
     pub normal_search_half_width: Scalar,
-    /// Minimum sector coverage of accepted inliers.
+    /// Minimum sector coverage of accepted inliers; must be in 0..=1.
+    #[cfg_attr(feature = "schemars", schemars(range(min = 0.0, max = 1.0)))]
     pub min_inlier_coverage: Scalar,
 }
 

@@ -68,7 +68,7 @@ unknown.
 ### Visualize a response heatmap
 
 ```js
-// algorithm: 'frst' | 'frst_fused' | 'rsd' | 'rsd_fused'
+// algorithm: 'frst' | 'rsd' | 'rsd_fused'
 // colormap:  'jet' | 'hot' | 'magma'
 const heatmap = processor.response_heatmap(imageData.data, w, h, 'frst', 'hot');
 // heatmap is Uint8Array of RGBA pixels (length w * h * 4)
@@ -83,8 +83,7 @@ ctx.putImageData(img, 0, 0);
 const frst = processor.frst_response(imageData.data, w, h);
 // Float32Array of length w * h, row-major
 
-// Fused single-pass variants and RSD share the same output shape:
-const frstFused = processor.frst_response_fused(imageData.data, w, h);
+// RSD and its fused single-pass variant share the same output shape:
 const rsd = processor.rsd_response(imageData.data, w, h);
 const rsdFused = processor.rsd_response_fused(imageData.data, w, h);
 ```
@@ -116,6 +115,7 @@ All `DetectCirclesConfig` fields are exposed as flat setters:
 | `set_convergence_tol(f32)` | `0.1` | Refinement convergence (px) |
 | `set_max_center_drift(f32)` | `0.5` | Max center drift as fraction of radius |
 | `set_polarity(str)` | `"both"` | `"bright"`, `"dark"`, `"both"` |
+| `set_proposer(str)` | `"frst"` | `"frst"`, `"rsd"`, `"rsd_fused"` |
 | `set_radius_hint(f32)` | `10.0` | Initial radius hypothesis |
 | `set_min_score(f32)` | `0.5` | Minimum score threshold |
 | `set_gradient_operator(str)` | `"sobel"` | `"sobel"` or `"scharr"` |
@@ -157,7 +157,31 @@ import schema from '@vitavision/radsym/schemas/detect_circles_config.json' with 
 voting algorithm of the detection methods. `response_heatmap` and
 `extract_proposals` take it as an argument instead.
 
+The refinement of `detect_ellipses` is set the same way. Its config has the parts
+`search`, which is the config above, and `refinement`; the schema is
+`schemas/detect_ellipses_config.json`.
+
+```js
+const config = JSON.parse(processor.ellipse_config_json());
+config.refinement.max_axis_ratio = 4;
+processor.set_ellipse_config_json(JSON.stringify(config));
+```
+
 ## Output formats
+
+`circle_columns()`, `detailed_circle_columns()`, `ellipse_columns()` and
+`proposal_columns()` return the names of the fields below. Reading rows by name keeps
+working when a later version adds a column:
+
+```js
+import { circle_columns } from '@vitavision/radsym';
+
+const columns = circle_columns();
+const circles = [];
+for (let i = 0; i < result.length; i += columns.length) {
+  circles.push(Object.fromEntries(columns.map((name, k) => [name, result[i + k]])));
+}
+```
 
 | Method | Return type | Stride | Fields |
 |--------|------------|--------|--------|
@@ -165,7 +189,6 @@ voting algorithm of the detection methods. `response_heatmap` and
 | `detect_circles_detailed` | `Float32Array` | 9 | `x, y, radius, score, ringness, coverage, status, center_sigma, radius_sigma` |
 | `detect_ellipses` | `Float32Array` | 8 | `x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma` |
 | `frst_response` | `Float32Array` | 1 | response value |
-| `frst_response_fused` | `Float32Array` | 1 | response value |
 | `rsd_response` | `Float32Array` | 1 | response value |
 | `rsd_response_fused` | `Float32Array` | 1 | response value |
 | `response_heatmap` | `Uint8Array` | 4 | R, G, B, A |

@@ -18,12 +18,7 @@ mod scene;
 
 use scene::{Noise, Scene};
 
-const PROPOSERS: [Proposer; 4] = [
-    Proposer::Frst,
-    Proposer::FrstFused,
-    Proposer::Rsd,
-    Proposer::RsdFused,
-];
+const PROPOSERS: [Proposer; 3] = [Proposer::Frst, Proposer::Rsd, Proposer::RsdFused];
 
 fn dist(a: PixelCoord, x: f32, y: f32) -> f32 {
     ((a.x - x).powi(2) + (a.y - y).powi(2)).sqrt()

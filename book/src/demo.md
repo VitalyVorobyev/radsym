@@ -1,8 +1,8 @@
 # Interactive Demo
 
 The interactive demo runs the full radsym detection pipeline in your browser
-via WebAssembly. You can switch between proposal algorithms (FRST, RSD, and
-their fused variants), adjust all configuration parameters, and inspect
+via WebAssembly, for circles or ellipses. You can switch between proposal algorithms (FRST, RSD, and
+fused RSD), adjust all configuration parameters, and inspect
 individual detections.
 
 <iframe
@@ -38,13 +38,12 @@ open http://localhost:8080/demo/
 | **Original** | Source image |
 | **Response Heatmap** | Response map from the selected algorithm, colorized |
 | **Seed Proposals** | NMS-extracted proposal locations (crosses) |
-| **Detected Circles** | Full pipeline output with overlay annotations |
+| **Detections** | Circles or ellipses found by the full pipeline |
 
 ## Available algorithms
 
 | Algorithm | Method | Description |
 |-----------|--------|-------------|
 | **FRST** | `frst_response` | Multi-radius voting with orientation accumulator |
-| **FRST (fused)** | `frst_response_fused` | Single-pass fused variant, faster |
 | **RSD** | `rsd_response` | Magnitude-only voting, about as fast as FRST |
-| **RSD (fused)** | `rsd_response_fused` | Single-pass fused RSD |
+| **RSD (fused)** | `rsd_response_fused` | One pass for all radii: faster, but its peaks can lie elsewhere |
