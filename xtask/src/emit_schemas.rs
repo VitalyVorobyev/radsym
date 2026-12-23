@@ -5,7 +5,7 @@
 //! the current source generates; CI runs this to catch drift.
 
 use anyhow::{Context, Result, bail};
-use radsym::pipeline::DetectCirclesConfig;
+use radsym::pipeline::{DetectCirclesConfig, DetectEllipsesConfig};
 use schemars::{JsonSchema, schema_for};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -13,10 +13,16 @@ use std::path::{Path, PathBuf};
 pub fn run(workspace_root: &Path, check: bool) -> Result<()> {
     let out_dir = workspace_root.join("schemas");
 
-    let entries: Vec<(&str, Value)> = vec![(
-        "detect_circles_config",
-        schema_value::<DetectCirclesConfig>(),
-    )];
+    let entries: Vec<(&str, Value)> = vec![
+        (
+            "detect_circles_config",
+            schema_value::<DetectCirclesConfig>(),
+        ),
+        (
+            "detect_ellipses_config",
+            schema_value::<DetectEllipsesConfig>(),
+        ),
+    ];
 
     let mut drift = Vec::new();
     if !check {
@@ -129,8 +135,12 @@ fn tidy_node(node: &mut Value) {
 fn strip_doc_links(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("[`") && trimmed.contains("]: ") {
+        // A definition has nothing but the path after the colon.
+        let trimmed = line.trim();
+        if trimmed.starts_with("[`")
+            && let Some((_, target)) = trimmed.split_once("]: ")
+            && !target.contains(' ')
+        {
             continue;
         }
         let mut rest = line;
@@ -191,4 +201,20 @@ fn write_or_check(path: &Path, schema: &Value, check: bool, drift: &mut Vec<Drif
     }
 
     std::fs::write(path, &text).with_context(|| format!("writing {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_doc_links;
+
+    #[test]
+    fn links_become_plain_text() {
+        for (doc, plain) in [
+            ("[`frst`]: the default", "`frst`: the default"),
+            ("see [`a`](crate::a) and [`b`]", "see `a` and `b`"),
+            ("text\n[`a`]: crate::a", "text"),
+        ] {
+            assert_eq!(strip_doc_links(doc), plain);
+        }
+    }
 }

@@ -198,25 +198,6 @@ fn frst_response_py(
     Ok(PyResponseMap { inner: response })
 }
 
-/// Compute a fused multi-radius magnitude-only FRST response map.
-///
-/// Faster than ``frst_response`` when testing many radii. Uses a single
-/// image pass and a single blur. The ``alpha`` config field is ignored.
-#[pyfunction]
-#[pyo3(name = "frst_response_fused", signature = (gradient, config=None))]
-fn frst_response_fused_py(
-    py: Python<'_>,
-    gradient: &PyGradientField,
-    config: Option<&PyFrstConfig>,
-) -> PyResult<PyResponseMap> {
-    let gradient = &gradient.inner;
-    let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let response = py
-        .detach(|| radsym::frst_response_fused(gradient, &cfg))
-        .map_err(to_pyerr)?;
-    Ok(PyResponseMap { inner: response })
-}
-
 /// Compute homography-aware FRST on a rectified grid.
 #[pyfunction]
 #[pyo3(name = "frst_response_homography", signature = (gradient, homography, grid, config=None))]
@@ -892,7 +873,6 @@ fn radsym_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scharr_gradient_py, m)?)?;
     m.add_function(wrap_pyfunction!(pyramid_level_image_py, m)?)?;
     m.add_function(wrap_pyfunction!(frst_response_py, m)?)?;
-    m.add_function(wrap_pyfunction!(frst_response_fused_py, m)?)?;
     m.add_function(wrap_pyfunction!(frst_response_homography_py, m)?)?;
     m.add_function(wrap_pyfunction!(rsd_response_py, m)?)?;
     m.add_function(wrap_pyfunction!(rsd_response_fused_py, m)?)?;

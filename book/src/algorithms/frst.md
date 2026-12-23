@@ -183,7 +183,7 @@ let response_map = frst_response(&gradient, &config)?;
 ```
 
 For a fast magnitude-only proposal pass (no orientation accumulator or
-`alpha`), `frst_response_fused` evaluates all radii in a single pass. Its peaks
+`alpha`), `rsd_response_fused` evaluates all radii in a single pass. Its peaks
 can differ from those of `frst_response`; see
 [the note for RSD](rsd.md#api-usage).
 

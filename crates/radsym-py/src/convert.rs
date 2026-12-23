@@ -35,11 +35,10 @@ pub fn gradient_operator_from_str(s: &str) -> PyResult<radsym::GradientOperator>
 pub fn proposer_from_str(s: &str) -> PyResult<radsym::Proposer> {
     match s.to_lowercase().as_str() {
         "frst" => Ok(radsym::Proposer::Frst),
-        "frst_fused" => Ok(radsym::Proposer::FrstFused),
         "rsd" => Ok(radsym::Proposer::Rsd),
         "rsd_fused" => Ok(radsym::Proposer::RsdFused),
         _ => Err(PyValueError::new_err(format!(
-            "unknown proposer '{s}', expected 'frst', 'frst_fused', 'rsd' or 'rsd_fused'"
+            "unknown proposer '{s}', expected 'frst', 'rsd' or 'rsd_fused'"
         ))),
     }
 }
@@ -62,6 +61,23 @@ pub fn status_to_str(s: &radsym::RefinementStatus) -> &'static str {
         radsym::RefinementStatus::MaxIterations => "max_iterations",
         radsym::RefinementStatus::Degenerate => "degenerate",
         radsym::RefinementStatus::OutOfBounds => "out_of_bounds",
+        _ => "unknown",
+    }
+}
+
+pub fn proposer_to_str(p: radsym::Proposer) -> &'static str {
+    match p {
+        radsym::Proposer::Frst => "frst",
+        radsym::Proposer::Rsd => "rsd",
+        radsym::Proposer::RsdFused => "rsd_fused",
+        _ => "unknown",
+    }
+}
+
+pub fn gradient_operator_to_str(g: radsym::GradientOperator) -> &'static str {
+    match g {
+        radsym::GradientOperator::Sobel => "sobel",
+        radsym::GradientOperator::Scharr => "scharr",
         _ => "unknown",
     }
 }

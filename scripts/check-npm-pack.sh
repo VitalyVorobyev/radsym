@@ -12,7 +12,7 @@ for (const f of out[0].files) console.log(f.path);
 ')"
 echo "$listing"
 
-for required in schemas/detect_circles_config.json radsym_wasm_bg.wasm radsym_wasm.js radsym_wasm.d.ts; do
+for required in schemas/detect_circles_config.json schemas/detect_ellipses_config.json radsym_wasm_bg.wasm radsym_wasm.js radsym_wasm.d.ts; do
   if ! grep -qx "$required" <<<"$listing"; then
     echo "error: npm tarball is missing $required" >&2
     exit 1

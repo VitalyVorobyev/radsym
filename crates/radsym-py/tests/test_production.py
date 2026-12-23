@@ -1,6 +1,7 @@
 """Tests for the production-hardening binding features: ergonomic detect_circles,
 multi-dtype input (uint8/uint16/float32), ROI, and clear error reporting."""
 
+import inspect
 import numpy as np
 import pytest
 import radsym
@@ -124,7 +125,7 @@ def test_refinement_options_are_applied():
         radsym.refine_circle(gradient, seed, radsym.CircleRefineConfig(max_center_drift=0.0))
 
 
-@pytest.mark.parametrize("proposer", ["frst", "frst_fused", "rsd", "rsd_fused"])
+@pytest.mark.parametrize("proposer", ["frst", "rsd", "rsd_fused"])
 def test_every_proposer_finds_the_disc_once(proposer):
     y, x = np.mgrid[:96, :96]
     image = np.where(np.hypot(x - 40, y - 52) <= 12, 200, 30).astype(np.uint8)
@@ -193,3 +194,48 @@ def test_diagnostics_account_for_every_proposal(shape):
         if rejected.reason == "low_score":
             assert rejected.score.total < 0.5
     assert diagnostics.response.to_numpy().shape == image.shape
+
+
+@pytest.mark.parametrize(
+    "name", [n for n in dir(radsym) if n.endswith("Config")]
+)
+def test_configs_return_what_they_were_given(name):
+    """Every constructor argument can be read back."""
+    config = getattr(radsym, name)
+    parameters = inspect.signature(config).parameters.values()
+    values = {}
+    for p in parameters:
+        if isinstance(p.default, int):
+            values[p.name] = p.default + 1
+        elif isinstance(p.default, float):
+            values[p.name] = p.default + 0.25
+    values |= {
+        key: value
+        for key, value in {
+            "radii": [7, 9],
+            "polarity": "dark",
+            "proposer": "rsd",
+            "gradient_operator": "scharr",
+            "roi": (1, 2, 30, 40),
+        }.items()
+        if key in {p.name for p in parameters}
+    }
+    if name == "RadialCenterConfig":
+        values = {"patch_radius": 9, "gradient_threshold": 0.25}
+    made = config(**values)
+    for key, value in values.items():
+        assert getattr(made, key) == pytest.approx(value), key
+
+    nested = {"frst", "nms", "scoring", "refinement"} & {p.name for p in parameters}
+    assert set(values) | nested == {p.name for p in parameters}
+
+
+def test_nested_configs_can_be_read_and_reused():
+    nms = radsym.NmsConfig(radius=9)
+    config = radsym.DetectCirclesConfig(nms=nms, radii=[8, 10], polarity="dark")
+    assert config.nms.radius == 9
+    assert (config.frst.radii, config.frst.polarity) == ([8, 10], "dark")
+    again = radsym.DetectCirclesConfig(
+        frst=config.frst, nms=config.nms, scoring=config.scoring, refinement=config.refinement
+    )
+    assert again.radii == [8, 10]

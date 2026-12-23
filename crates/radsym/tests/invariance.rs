@@ -60,12 +60,7 @@ fn assert_same_shapes(expected: &[(f32, f32, f32)], actual: &[(f32, f32, f32)], 
 }
 
 fn for_each_case(check: impl Fn(&[u8], Proposer, &[CircleDetection], &str)) {
-    for proposer in [
-        Proposer::Frst,
-        Proposer::FrstFused,
-        Proposer::Rsd,
-        Proposer::RsdFused,
-    ] {
+    for proposer in [Proposer::Frst, Proposer::Rsd, Proposer::RsdFused] {
         for seed in 1..=8 {
             let data = random_scene(seed);
             let found = detect(&data, SIZE, proposer);

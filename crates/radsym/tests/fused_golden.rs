@@ -13,7 +13,6 @@
 //! raster pass and reproduces them.
 
 use radsym::core::gradient::{GradientField, sobel_gradient};
-use radsym::propose::frst::{FrstConfig, frst_response_fused};
 use radsym::propose::rsd::{
     RsdBand, RsdBandsConfig, RsdConfig, rsd_response_fused, rsd_response_fused_bands,
 };
@@ -140,15 +139,16 @@ fn rsd_fused_matches_recorded_bits() {
     assert!(failures.is_empty(), "hash mismatch: {failures:?}");
 }
 
+/// The hash is the one of `frst_response_fused`, which 0.8.0 removed as a duplicate.
 #[test]
-fn frst_fused_matches_recorded_bits() {
+fn rsd_fused_replaces_the_fused_frst() {
     let grad = gradient();
-    let mut cfg = FrstConfig::default();
+    let mut cfg = RsdConfig::default();
     cfg.radii = (3..=24).collect();
     cfg.gradient_threshold = 3.0;
     cfg.polarity = Polarity::Both;
-    let got = hash(frst_response_fused(&grad, &cfg).unwrap().response().data());
-    println!("frst {got:#018x}");
+    let got = hash(rsd_response_fused(&grad, &cfg).unwrap().response().data());
+    println!("fused {got:#018x}");
     assert_eq!(got, 0x3b61dc85d82cfc19);
 }
 

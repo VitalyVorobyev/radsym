@@ -51,7 +51,7 @@ Per radius, FRST performs three operations per voting pixel (orientation
 increment, magnitude increment, combination via $\alpha$-power), plus
 normalizes $O_n$ globally. RSD performs one magnitude accumulation per voter.
 The Gaussian blur costs the same for both and takes most of the time, so the
-measured gain is only about 5%. The larger gain, 4 to 5 times, comes from the fused variants,
+measured gain is only about 5%. The larger gain, 4 to 5 times, comes from the fused variant,
 which vote all radii into one accumulator and blur once.
 
 ### Polarity handling
@@ -118,8 +118,8 @@ let response_map = rsd_response(&gradient, &config)?;
 
 The single-pass fused variant is `rsd_response_fused`. It is a different detector,
 not a faster equivalent: with one accumulator for all radii, its peaks can lie
-elsewhere. On the ring-grid test image only 3 of 60 fused FRST proposals fall
-within 2 px of the unfused ones. Validate on your images before switching.
+elsewhere. On the ring-grid test image only 3 of 60 fused proposals fall within
+2 px of an FRST proposal. Validate on your images before switching.
 
 ### Several radius bands over one gradient
 

@@ -69,8 +69,8 @@ score. Use `detect_circles_with_diagnostics` to also receive a
 candidates, and per-detection `SupportScoreBreakdown`.
 
 For per-stage control, the propose-refine-score stages remain available as
-free functions: `sobel_gradient`, `frst_response` / `rsd_response` (and the
-fused `frst_response_fused` / `rsd_response_fused`), `extract_proposals`,
+free functions: `sobel_gradient`, `frst_response` / `rsd_response` /
+`rsd_response_fused`, `extract_proposals`,
 `score_circle_support` / `score_ellipse_support`, and `refine_circle` /
 `refine_ellipse`.
 
@@ -110,7 +110,8 @@ Most config and result structs are `#[non_exhaustive]`: construct them via
   `min_score` (default 0.5) to keep them.
 - **A square scores 0.6 to 0.7 as a circle.** Raise `min_score` if the image has
   compact shapes that are not round.
-- **Tilted circles are ellipses.** Use `detect_ellipses` for them.
+- **Tilted circles are ellipses.** Use `detect_ellipses` for them. It is reliable up
+  to an axis ratio of about 2.2.
 - **`gradient_threshold` is in input units**, so it depends on bit depth.
 - **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the
   simplest way to speed up detection.

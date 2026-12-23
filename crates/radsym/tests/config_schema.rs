@@ -1,9 +1,9 @@
-//! The JSON Schema of `DetectCirclesConfig` must describe the serde shape
+//! The JSON Schemas of the detection configs must describe the serde shape
 //! exactly, and partial JSON configs must fall back to the defaults.
 
 #![cfg(feature = "schemars")]
 
-use radsym::pipeline::DetectCirclesConfig;
+use radsym::pipeline::{DetectCirclesConfig, DetectEllipsesConfig};
 use radsym::{GradientOperator, Polarity, Rect};
 use schemars::schema_for;
 use serde_json::{Value, json};
@@ -104,5 +104,40 @@ fn schema_defaults_match_the_default_config() {
             &schema["properties"][field]["default"], value,
             "schema default for `{field}` differs from DetectCirclesConfig::default()"
         );
+    }
+}
+
+#[test]
+fn ellipse_schema_describes_the_config() {
+    let schema = serde_json::to_value(schema_for!(DetectEllipsesConfig)).unwrap();
+    let v = jsonschema::validator_for(&schema).unwrap();
+    let default = serde_json::to_value(DetectEllipsesConfig::default()).unwrap();
+    let errors: Vec<_> = v.iter_errors(&default).map(|e| e.to_string()).collect();
+    assert!(errors.is_empty(), "default config rejected: {errors:?}");
+    assert!(v.is_valid(&json!({})));
+
+    // The schema and `validate` reject the same values.
+    for (refinement, valid) in [
+        (json!({ "max_axis_ratio": 4.0 }), true),
+        (json!({ "max_axis_ratio": 0.9 }), false),
+        (json!({ "max_iterations": 0 }), false),
+        (json!({ "convergence_tol": 0.0 }), false),
+        (json!({ "max_center_shift_fraction": 0.0 }), false),
+        (json!({ "advanced": { "ray_count": 15 } }), false),
+        (json!({ "advanced": { "radial_search_inner": 0.0 } }), false),
+        (
+            json!({ "advanced": { "radial_search_outer": 101.0 } }),
+            false,
+        ),
+        (
+            json!({ "advanced": { "normal_search_half_width": 0.0 } }),
+            false,
+        ),
+        (json!({ "advanced": { "min_inlier_coverage": 1.1 } }), false),
+    ] {
+        let instance = json!({ "search": { "radii": [8, 10] }, "refinement": refinement });
+        assert_eq!(v.is_valid(&instance), valid, "schema: {instance}");
+        let config: DetectEllipsesConfig = serde_json::from_value(instance.clone()).unwrap();
+        assert_eq!(config.validate().is_ok(), valid, "validate: {instance}");
     }
 }

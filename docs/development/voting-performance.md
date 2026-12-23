@@ -1,9 +1,9 @@
 # Voting performance
 
-Per radius, unfused FRST votes into two accumulators, normalizes and combines
+Per radius, FRST votes into two accumulators, normalizes and combines
 them, and blurs the result. These are passes over whole images, so memory
 bandwidth limits them, not arithmetic. RSD does the same with one accumulator.
-The fused variants vote all radii into one accumulator and blur it once.
+Fused RSD votes all radii into one accumulator and blurs it once.
 
 Timings are on the
 [performance page](https://VitalyVorobyev.github.io/radsym/performance/); how
@@ -18,7 +18,7 @@ they are measured is in [performance.md](performance.md).
 | `unsafe-opt` feature | none, output is bit-identical |
 | fewer radii | fewer scales covered |
 | `rsd_response` instead of `frst_response` | loses the orientation term, about 5% faster |
-| `*_response_fused` | a different detector, see below |
+| `rsd_response_fused` | a different detector, see below |
 
 `rayon` runs the radii in parallel and sums them in a fixed order, so the gain is
 limited by the number of radii: about 3x to 4x with five to seven radii on 12
@@ -26,20 +26,20 @@ cores.
 
 ## Fused voting is not a drop-in replacement
 
-Fused FRST has no per-radius maps, so it loses the orientation term
-$|O_n|^\alpha$ that suppresses structure without radial symmetry. Peaks agree
+Fused voting has no per-radius maps, so it cannot use the orientation term
+$|O_n|^\alpha$ of FRST that suppresses structure without radial symmetry. Peaks agree
 within a few pixels on clean disks, but not on real images:
 
-| Image | Fused proposals within 2 px of an unfused one |
+| Image | Fused proposals within 2 px of an FRST one |
 |---|---|
 | `testdata/ringgrid.png` | 3 of 60 |
 | surface hole 1 (private) | 0 of 10 |
 
 Use it only after checking it on your own images. RSD has no orientation term to
-lose, but its fused peaks move as well.
+lose, but its peaks move as well when fused.
 
 ## Guarantees
 
 The optimized FRST path is compared with a plain reference implementation in
-`optimized_frst_is_bit_identical_to_reference`, and the fused paths are pinned by
+`optimized_frst_is_bit_identical_to_reference`, and the fused path is pinned by
 hashes in `tests/fused_golden.rs`.

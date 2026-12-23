@@ -8,7 +8,9 @@
 // overlay offset. Overlays are drawn on a separate, device-pixel-ratio-aware
 // canvas so vectors stay crisp while the image stays pixel-sharp.
 
-import init, { RadSymProcessor } from './pkg/radsym_wasm.js';
+import init, {
+  RadSymProcessor, detailed_circle_columns, ellipse_columns, proposal_columns,
+} from './pkg/radsym_wasm.js';
 
 const DPR = Math.max(1, window.devicePixelRatio || 1);
 const HEATMAP_COLORMAP = 'magma';
@@ -21,7 +23,7 @@ const $ = (id) => document.getElementById(id);
 const els = {};
 [
   'runBtn', 'autoRun', 'status', 'timings', 'gallery', 'fileInput', 'galleryCaption',
-  'algorithm', 'radii', 'polarity', 'minScore', 'gradientOperator', 'radiusHint',
+  'shape', 'maxAxisRatio', 'algorithm', 'radii', 'polarity', 'minScore', 'gradientOperator', 'radiusHint',
   'alpha', 'gradientThreshold', 'smoothingFactor', 'nmsRadius', 'nmsThreshold',
   'maxDetections', 'numAngular', 'annulusMargin', 'minSamples',
   'maxIterations', 'convergenceTol', 'maxCenterDrift',
@@ -29,12 +31,12 @@ const els = {};
   'showGroundTruth', 'resetBtn', 'resultSub', 'chipCount', 'chipAlgo', 'viewportWrap',
   'viewport', 'cvImage', 'cvOverlay', 'inspector', 'inspectorSub', 'legendMode',
   'legendRamp', 'legendMax', 'legendItems', 'legendNote', 'cvOriginal', 'cvGradient',
-  'cvHeatmap', 'cvProposals', 'cvProposalsOv', 'heatmapTitle',
+  'cvHeatmap', 'cvProposals', 'cvProposalsOv', 'heatmapTitle', 'maxAxisRatioField',
 ].forEach((id) => (els[id] = $(id)));
 
 // Parameter controls that require re-running detection when changed.
 const DETECTION_PARAMS = [
-  'algorithm', 'radii', 'polarity', 'minScore', 'gradientOperator', 'radiusHint',
+  'shape', 'maxAxisRatio', 'algorithm', 'radii', 'polarity', 'minScore', 'gradientOperator', 'radiusHint',
   'alpha', 'gradientThreshold', 'smoothingFactor', 'nmsRadius', 'nmsThreshold',
   'maxDetections', 'numAngular', 'annulusMargin', 'minSamples',
   'maxIterations', 'convergenceTol', 'maxCenterDrift',
@@ -44,7 +46,7 @@ const VIEW_PARAMS = ['colorMode', 'showDetections', 'showProposals', 'showAnnulu
 
 // Slider value-label formatters.
 const VAL_FMT = {
-  minScore: (v) => v.toFixed(2), radiusHint: (v) => v.toFixed(1), alpha: (v) => v.toFixed(1),
+  maxAxisRatio: (v) => v.toFixed(1), minScore: (v) => v.toFixed(2), radiusHint: (v) => v.toFixed(1), alpha: (v) => v.toFixed(1),
   gradientThreshold: (v) => v.toFixed(0), smoothingFactor: (v) => v.toFixed(1),
   nmsRadius: (v) => v.toFixed(0), nmsThreshold: (v) => v.toFixed(2), numAngular: (v) => v.toFixed(0),
   annulusMargin: (v) => v.toFixed(2), minSamples: (v) => v.toFixed(0),
@@ -53,13 +55,14 @@ const VAL_FMT = {
 };
 
 const DEFAULTS = {
+  shape: 'circle', maxAxisRatio: 2.5,
   algorithm: 'frst', radii: '9,11,13,15,17', polarity: 'both', minScore: 0.5, gradientOperator: 'sobel',
   radiusHint: 10, alpha: 2, gradientThreshold: 0, smoothingFactor: 0.5, nmsRadius: 5, nmsThreshold: 0,
   maxDetections: 1000, numAngular: 64, annulusMargin: 0.3, minSamples: 8,
   maxIterations: 10, convergenceTol: 0.1, maxCenterDrift: 0.5,
 };
 
-const ALGO_LABEL = { frst: 'FRST', frst_fused: 'FRST · fused', rsd: 'RSD', rsd_fused: 'RSD · fused' };
+const ALGO_LABEL = { frst: 'FRST', rsd: 'RSD', rsd_fused: 'RSD · fused' };
 const STATUS_LABEL = ['Converged', 'Max iterations'];
 const STATUS_COLOR = ['#3ddc84', '#f2a93d'];
 
@@ -71,7 +74,7 @@ let processor = null;
 let manifest = [];
 let activeSample = null;          // manifest entry or null (upload)
 let img = null;                   // { pixels: Uint8Array, w, h }
-let results = { detections: [], proposals: [] };
+let results = { shape: 'circle', detections: [], proposals: [] };
 let displayScale = 1;             // CSS px per image px, main viewport
 let pinned = null;                // pinned inspector detection
 let runSeq = 0;                   // increments after each completed detection run
@@ -184,7 +187,7 @@ function loadFromURL(url, sample) {
 }
 
 function onImageLoaded() {
-  results = { detections: [], proposals: [] };
+  results = { shape: 'circle', detections: [], proposals: [] };
   pinned = null;
   // Match every stage frame to the image aspect ratio (avoids letterboxing so
   // overlay coordinates map cleanly).
@@ -281,6 +284,7 @@ function configureProcessor() {
   p.set_max_iterations(int('maxIterations'));
   p.set_convergence_tol(num('convergenceTol'));
   p.set_max_center_drift(num('maxCenterDrift'));
+  p.set_proposer(els.algorithm.value);
 }
 const num = (id) => parseFloat(els[id].value);
 const int = (id) => parseInt(els[id].value, 10);
@@ -299,10 +303,18 @@ function run() {
     s = performance.now();
     const props = processor.extract_proposals(px, w, h, algo); t.proposals = performance.now() - s;
     s = performance.now();
-    const det = processor.detect_circles_detailed_with(px, w, h, algo); t.detect = performance.now() - s;
+    const shape = els.shape.value;
+    const det = shape === 'ellipse'
+      ? processor.detect_ellipses(px, w, h, num('maxAxisRatio'))
+      : processor.detect_circles_detailed(px, w, h);
+    t.detect = performance.now() - s;
 
-    results.detections = parseDetections(det);
-    results.proposals = parseProposals(props);
+    results.shape = shape;
+    results.detections = shape === 'ellipse'
+      ? rows(det, ellipse_columns()).map((d) => ({ ...d, r: (d.semi_major + d.semi_minor) / 2 }))
+      : rows(det, detailed_circle_columns())
+        .map((d) => ({ ...d, r: d.radius, semi_major: d.radius, semi_minor: d.radius, angle: 0 }));
+    results.proposals = rows(props, proposal_columns());
     pinned = null;
 
     renderGradient(grad);
@@ -314,27 +326,19 @@ function run() {
     updateChips();
     renderInspector(null);
     runSeq++;
-    setStatus(`Detected ${results.detections.length} circle${results.detections.length === 1 ? '' : 's'}.`);
+    setStatus(`Detected ${results.detections.length} ${shape}${results.detections.length === 1 ? '' : 's'}.`);
   } catch (e) {
     setStatus('' + e, true);
     console.error(e);
   }
 }
 
-function parseDetections(arr) {
+// Split a flat result into one object per row, keyed by column name.
+function rows(arr, columns) {
   const out = [];
-  for (let i = 0; i + 8 < arr.length; i += 9) {
-    out.push({
-      x: arr[i], y: arr[i + 1], r: arr[i + 2], score: arr[i + 3],
-      ringness: arr[i + 4], coverage: arr[i + 5], status: arr[i + 6] | 0,
-      centerSigma: arr[i + 7], radiusSigma: arr[i + 8],
-    });
+  for (let i = 0; i < arr.length; i += columns.length) {
+    out.push(Object.fromEntries(columns.map((name, k) => [name, arr[i + k]])));
   }
-  return out;
-}
-function parseProposals(arr) {
-  const out = [];
-  for (let i = 0; i + 2 < arr.length; i += 3) out.push({ x: arr[i], y: arr[i + 1], score: arr[i + 2] });
   return out;
 }
 
@@ -346,7 +350,7 @@ function renderOverlay() {
   if (!img) return;
   const cssW = img.w * displayScale, cssH = img.h * displayScale;
   const ctx = prepOverlay(els.cvOverlay, cssW, cssH);
-  const mode = els.colorMode.value;
+  const mode = colorMode();
 
   if (els.showProposals.checked) {
     ctx.strokeStyle = 'rgba(130,148,176,0.85)';
@@ -367,7 +371,7 @@ function renderOverlay() {
     ctx.lineWidth = 1.25;
     for (const g of activeSample.groundTruth) {
       const x = TX(g.x), y = TY(g.y);
-      ctx.beginPath(); ctx.arc(x, y, TR(g.r), 0, Math.PI * 2); ctx.stroke();
+      strokeEllipse(ctx, { x: g.x, y: g.y, semi_major: g.r, semi_minor: g.b ?? g.r, angle: g.angle ?? 0 });
       ctx.setLineDash([]);
       ctx.beginPath();
       ctx.moveTo(x - 5, y); ctx.lineTo(x + 5, y);
@@ -383,8 +387,15 @@ function renderOverlay() {
   }
 }
 
+// Outline of a detection, optionally with both axes changed by `offset` pixels.
+function strokeEllipse(ctx, d, offset = 0) {
+  ctx.beginPath();
+  ctx.ellipse(TX(d.x), TY(d.y), TR(d.semi_major + offset), TR(d.semi_minor + offset), d.angle, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
 function drawDetection(ctx, d, mode) {
-  const x = TX(d.x), y = TY(d.y), r = TR(d.r);
+  const x = TX(d.x), y = TY(d.y);
   const color = detectionColor(d, mode);
 
   if (els.showAnnulus.checked) {
@@ -392,14 +403,14 @@ function drawDetection(ctx, d, mode) {
     ctx.strokeStyle = 'rgba(51,198,227,0.5)';
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
-    ctx.beginPath(); ctx.arc(x, y, TR(d.r * (1 - m)), 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(x, y, TR(d.r * (1 + m)), 0, Math.PI * 2); ctx.stroke();
+    strokeEllipse(ctx, d, -m * d.semi_minor);
+    strokeEllipse(ctx, d, m * d.semi_minor);
     ctx.setLineDash([]);
   }
 
   ctx.strokeStyle = color;
   ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+  strokeEllipse(ctx, d);
 
   // center crosshair
   ctx.lineWidth = 1.25;
@@ -412,7 +423,9 @@ function drawDetection(ctx, d, mode) {
     const label = d.score.toFixed(2);
     ctx.font = '600 11px ui-monospace, monospace';
     ctx.textAlign = 'center';
-    const ty = y - r - 5;
+    // Highest point of the outline.
+    const top = Math.hypot(d.semi_major * Math.sin(d.angle), d.semi_minor * Math.cos(d.angle));
+    const ty = y - TR(top) - 5;
     ctx.fillStyle = 'rgba(6,10,20,0.85)';
     ctx.fillText(label, x + 0.6, ty + 0.6);
     ctx.fillStyle = color;
@@ -490,6 +503,12 @@ function rampColor(t) {
   }
   return `rgb(${RAMP[RAMP.length - 1][1].join(',')})`;
 }
+// `detect_ellipses` returns no score breakdown and no status.
+function colorMode() {
+  const mode = els.colorMode.value;
+  return results.shape === 'ellipse' && mode !== 'uniform' ? 'score' : mode;
+}
+
 function detectionColor(d, mode) {
   switch (mode) {
     case 'ringness': return rampColor(d.ringness);
@@ -505,7 +524,7 @@ function detectionColor(d, mode) {
 // ---------------------------------------------------------------------------
 
 function renderLegend() {
-  const mode = els.colorMode.value;
+  const mode = colorMode();
   const labels = { score: 'support score', ringness: 'ringness', coverage: 'angular coverage', status: 'refinement status', uniform: 'uniform' };
   els.legendMode.textContent = labels[mode];
   const ramp = els.legendRamp;
@@ -584,14 +603,14 @@ function updateChips() {
 function renderInspector(d) {
   if (!d) {
     if (results.detections.length === 0) {
-      els.inspector.innerHTML = '<div class="inspector-hint">Run a detection, then hover or click a circle to see its subpixel center, radius, and score breakdown.</div>';
+      els.inspector.innerHTML = '<div class="inspector-hint">Run a detection, then hover or click a result to see its subpixel center, size, and score.</div>';
       els.inspectorSub.textContent = 'hover a detection';
       return;
     }
     els.inspectorSub.textContent = pinned ? 'pinned — click empty space to release' : 'hover a detection';
     d = pinned;
     if (!d) {
-      els.inspector.innerHTML = '<div class="inspector-hint">Hover a detected circle in the view above.</div>';
+      els.inspector.innerHTML = '<div class="inspector-hint">Hover a detection in the view above.</div>';
       return;
     }
   }
@@ -599,13 +618,17 @@ function renderInspector(d) {
   els.inspector.innerHTML =
     cell('center x', d.x.toFixed(2)) +
     cell('center y', d.y.toFixed(2)) +
-    cell('radius', d.r.toFixed(2)) +
-    cell('center error', '± ' + d.centerSigma.toFixed(3)) +
-    cell('radius error', '± ' + d.radiusSigma.toFixed(3)) +
+    (results.shape === 'ellipse'
+      ? cell('semi-axes', `${d.semi_major.toFixed(2)} × ${d.semi_minor.toFixed(2)}`, true) +
+        cell('angle', ((d.angle * 180) / Math.PI).toFixed(1) + '°')
+      : cell('radius', d.r.toFixed(2))) +
+    cell('center error', '± ' + d.center_sigma.toFixed(3)) +
+    cell('radius error', '± ' + d.radius_sigma.toFixed(3)) +
     cell('score', d.score.toFixed(3)) +
+    (results.shape === 'ellipse' ? '' :
     cell('ringness', d.ringness.toFixed(3)) +
     cell('coverage', d.coverage.toFixed(3)) +
-    cell('status', STATUS_LABEL[d.status] || '—', true);
+    cell('status', STATUS_LABEL[d.status] || '—', true));
 }
 
 function pickDetection(clientX, clientY) {
@@ -615,7 +638,7 @@ function pickDetection(clientX, clientY) {
   let best = null, bestD = Infinity;
   for (const d of results.detections) {
     const dist = Math.hypot(d.x - ix, d.y - iy);
-    if (dist < Math.max(d.r + 4, 8) && dist < bestD) { bestD = dist; best = d; }
+    if (dist < Math.max(d.semi_major + 4, 8) && dist < bestD) { bestD = dist; best = d; }
   }
   return best;
 }
@@ -630,7 +653,7 @@ function wireControls() {
 
   for (const id of DETECTION_PARAMS) {
     const ev = els[id].type === 'range' ? 'input' : 'change';
-    els[id].addEventListener(ev, () => { syncVal(id); maybeRun(); });
+    els[id].addEventListener(ev, () => { syncVal(id); syncShape(); maybeRun(); });
   }
   for (const id of VIEW_PARAMS) {
     els[id].addEventListener('change', () => { renderOverlay(); renderLegend(); });
@@ -661,9 +684,21 @@ function syncVal(id) {
   if (span && VAL_FMT[id]) span.textContent = VAL_FMT[id](parseFloat(els[id].value));
 }
 
+// Show only the controls that apply to the chosen shape.
+function syncShape() {
+  const ellipse = els.shape.value === 'ellipse';
+  els.maxAxisRatioField.hidden = !ellipse;
+  for (const id of ['maxIterations', 'convergenceTol', 'maxCenterDrift']) els[id].disabled = ellipse;
+  for (const option of els.colorMode.options) {
+    option.disabled = ellipse && !['score', 'uniform'].includes(option.value);
+  }
+}
+
 // Apply a params object (from a sample or defaults) to the controls.
 function applyParams(p) {
   const setIf = (id, key) => { if (p[key] !== undefined && els[id]) els[id].value = p[key]; };
+  setIf('shape', 'shape');
+  setIf('maxAxisRatio', 'maxAxisRatio');
   setIf('algorithm', 'algorithm');
   if (p.radii !== undefined) els.radii.value = Array.isArray(p.radii) ? p.radii.join(',') : p.radii;
   setIf('polarity', 'polarity');
@@ -684,6 +719,7 @@ function applyParams(p) {
   setIf('maxCenterDrift', 'maxCenterDrift');
   // Refresh all value labels.
   Object.keys(VAL_FMT).forEach(syncVal);
+  syncShape();
 }
 
 // Debug hook for automated verification (harmless in normal use): exposes the
