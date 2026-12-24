@@ -2,9 +2,9 @@
   "meta": {
     "cpu": "Apple M4 Pro",
     "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
-    "git_sha": "c8ad745",
+    "git_sha": "dd82756",
     "git_dirty": false,
-    "generated": "2026-12-22T15:59:57Z",
+    "generated": "2026-12-24T15:27:38Z",
     "repeats": 50,
     "warmup": 5,
     "threads": "single",
@@ -12,28 +12,37 @@
   },
   "images": [
     {
-      "label": "Synthetic disk 512",
-      "kind": "synthetic disk",
-      "file": "synthetic:disk-512",
-      "img": "img/disk-512.png",
-      "width": 512,
-      "height": 512,
+      "label": "Discs of many sizes",
+      "kind": "synthetic scene",
+      "file": "synthetic:mixed-scene",
+      "img": "img/mixed-scene.png",
+      "width": 480,
+      "height": 320,
       "polarity": "Bright",
       "radii": [
+        6,
+        7,
+        8,
+        9,
         10,
-        11,
         12,
-        13,
-        14
+        14,
+        16,
+        18,
+        21,
+        24,
+        28,
+        32,
+        37
       ],
-      "detections": 1,
-      "gradient_ms": 0.201,
-      "voting_ms": 12.426,
-      "extract_ms": 1.902,
-      "score_ms": 0.004,
-      "refine_ms": 0.017,
-      "end_to_end_ms": 14.173,
-      "note": "One radius-12 disk through detect_circles. Voting dominates because there is one proposal to refine and score."
+      "detections": 12,
+      "gradient_ms": 0.126,
+      "voting_ms": 9.048,
+      "extract_ms": 0.114,
+      "score_ms": 0.077,
+      "refine_ms": 0.784,
+      "end_to_end_ms": 10.823,
+      "note": "Discs of radius 7 to 36 px in noise, with rectangles among them, through detect_circles with its default settings. All 12 discs are found and nothing else (tests/accuracy.rs). Measuring the radius of each proposal is part of the total only."
     },
     {
       "label": "Ring grid",
@@ -50,14 +59,14 @@
         24,
         26
       ],
-      "detections": 129,
-      "gradient_ms": 0.302,
-      "voting_ms": 10.618,
-      "extract_ms": 3.055,
-      "score_ms": null,
-      "refine_ms": 49.119,
-      "end_to_end_ms": 63.242,
-      "note": "Each ring's outer (rose) and inner (blue) ellipse, by RSD voting and two ellipse fits per ring, which take most of the time. The 63 rings with a label, in the lower half, are all found; the others are not checked."
+      "detections": 119,
+      "gradient_ms": 0.315,
+      "voting_ms": 7.472,
+      "extract_ms": 0.238,
+      "score_ms": 0.516,
+      "refine_ms": 39.19,
+      "end_to_end_ms": 47.508,
+      "note": "Outer and inner ellipse of each ring, by RSD voting and two ellipse fits per ring, which take most of the time. Colored rings are checked against labels: all 63 are found. Grey rings have no label."
     },
     {
       "label": "Surface hole (synthetic)",
@@ -77,101 +86,80 @@
         32
       ],
       "detections": 3,
-      "gradient_ms": 0.103,
-      "voting_ms": 1.395,
-      "extract_ms": 0.351,
-      "score_ms": 0.04,
-      "refine_ms": 1.742,
-      "end_to_end_ms": 3.602,
-      "note": "Generated image with a large tilted hole and two smaller ones, detected on a pyramid level and refined as ellipses. tests/perf_export_surf.rs checks the result. The downsampling is part of the gradient bar."
+      "gradient_ms": 0.454,
+      "voting_ms": 0.851,
+      "extract_ms": 0.018,
+      "score_ms": 0.014,
+      "refine_ms": 2.139,
+      "end_to_end_ms": 3.424,
+      "note": "A large tilted hole and two smaller ones, found on a reduced image and refined in the full one. All three are within half a pixel of the truth (tests/perf_export_surf.rs). Reducing the image is part of the gradient bar."
     }
   ],
   "throughput": {
-    "desc": "Voting-backend throughput on synthetic disks (radii [5,7,9,11,13], gradient precomputed, single-thread). FRST keeps the orientation+alpha term; RSD and the fused variants drop work for speed. detect_circles uses FRST-unfused.",
+    "desc": "Voting-backend throughput on synthetic disks (radii [5,7,9,11,13], gradient precomputed, single-thread). FRST keeps the orientation+alpha term; RSD and fused RSD drop work for speed. detect_circles uses FRST by default.",
     "rows": [
       {
         "algo": "frst",
         "variant": "unfused",
         "size": 256,
-        "ms": 1.346,
-        "melems_per_s": 48.7
-      },
-      {
-        "algo": "frst",
-        "variant": "fused",
-        "size": 256,
-        "ms": 0.271,
-        "melems_per_s": 242.3
+        "ms": 0.851,
+        "melems_per_s": 77.0
       },
       {
         "algo": "rsd",
         "variant": "unfused",
         "size": 256,
-        "ms": 1.301,
+        "ms": 0.792,
+        "melems_per_s": 82.7
+      },
+      {
+        "algo": "rsd",
+        "variant": "fused",
+        "size": 256,
+        "ms": 0.174,
+        "melems_per_s": 376.6
+      },
+      {
+        "algo": "frst",
+        "variant": "unfused",
+        "size": 512,
+        "ms": 3.317,
+        "melems_per_s": 79.0
+      },
+      {
+        "algo": "rsd",
+        "variant": "unfused",
+        "size": 512,
+        "ms": 3.051,
+        "melems_per_s": 85.9
+      },
+      {
+        "algo": "rsd",
+        "variant": "fused",
+        "size": 512,
+        "ms": 0.659,
+        "melems_per_s": 397.6
+      },
+      {
+        "algo": "frst",
+        "variant": "unfused",
+        "size": 1024,
+        "ms": 20.792,
         "melems_per_s": 50.4
       },
       {
         "algo": "rsd",
-        "variant": "fused",
-        "size": 256,
-        "ms": 0.263,
-        "melems_per_s": 249.1
-      },
-      {
-        "algo": "frst",
-        "variant": "unfused",
-        "size": 512,
-        "ms": 5.303,
-        "melems_per_s": 49.4
-      },
-      {
-        "algo": "frst",
-        "variant": "fused",
-        "size": 512,
-        "ms": 1.057,
-        "melems_per_s": 248.0
-      },
-      {
-        "algo": "rsd",
-        "variant": "unfused",
-        "size": 512,
-        "ms": 5.078,
-        "melems_per_s": 51.6
-      },
-      {
-        "algo": "rsd",
-        "variant": "fused",
-        "size": 512,
-        "ms": 1.041,
-        "melems_per_s": 251.8
-      },
-      {
-        "algo": "frst",
         "variant": "unfused",
         "size": 1024,
-        "ms": 23.082,
-        "melems_per_s": 45.4
-      },
-      {
-        "algo": "frst",
-        "variant": "fused",
-        "size": 1024,
-        "ms": 4.472,
-        "melems_per_s": 234.5
-      },
-      {
-        "algo": "rsd",
-        "variant": "unfused",
-        "size": 1024,
-        "ms": 22.049,
-        "melems_per_s": 47.6
+        "ms": 19.873,
+        "melems_per_s": 52.8
       },
       {
         "algo": "rsd",
         "variant": "fused",
         "size": 1024,
-        "ms": 4.442,
-        "melems_per_s": 236.0
+        "ms": 3.143,
+        "melems_per_s": 333.6
       }
     ]
   },
@@ -180,22 +168,22 @@
     "calls": [
       {
         "name": "radial_center",
-        "us": 0.67,
+        "us": 0.63,
         "note": "single-pass Parthasarathy weighted least squares"
       },
       {
         "name": "circle",
-        "us": 15.21,
+        "us": 12.13,
         "note": "radial center + radius from the gradient profile, then a contour fit"
       },
       {
         "name": "ellipse",
-        "us": 128.04,
+        "us": 78.13,
         "note": "iterative edge search + guarded Gauss-Newton"
       },
       {
         "name": "homography",
-        "us": 93.35,
+        "us": 62.0,
         "note": "homography-aware ellipse refine in rectified space"
       }
     ]
