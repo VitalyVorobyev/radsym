@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-23
+## [0.8.0] - 2026-12-24
 
 Faster detection with the same results, and one way to do each thing.
 
@@ -32,9 +32,11 @@ Faster detection with the same results, and one way to do each thing.
 
 ### Changed
 
-- `detect_circles` and `detect_ellipses` are 1.4 to 1.5 times faster on a noisy
-  800x600 image: non-maximum suppression 13 to 20 times, blur of small radii 2.8 times,
-  ellipse refinement 1.2 times. Results are bit-identical.
+- `detect_circles` and `detect_ellipses` are about 1.4 times faster, and 1.6 to 1.7
+  times with `rayon`, on a noisy 800x600 image. Non-maximum suppression is 12 times
+  faster, fused voting with radii of 2 to 4 pixels 2 times, refinement and scoring 1.1
+  to 1.2 times. Results are bit-identical.
+- With `rayon`, the blur of large images also runs on several threads.
 - `overlay_circle` and `overlay_ellipse` draw anti-aliased outlines.
 
 ### Fixed
