@@ -9,6 +9,9 @@
 //!   Cascaded Uniform Filters.* IEEE TPAMI 8(2).
 //! - W3C Filter Effects Module Level 1, §12.2.
 
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+
 use super::image_view::OwnedImage;
 use super::scalar::Scalar;
 
@@ -178,6 +181,11 @@ fn stacked_box_blur_inplace(image: &mut OwnedImage<Scalar>, sigma: Scalar, buf: 
     }
 }
 
+/// Images with fewer pixels are blurred on one thread, because starting the others
+/// takes longer than it saves (break-even near 384x288 on an Apple M4 Pro).
+#[cfg(feature = "rayon")]
+const PARALLEL_PIXELS: usize = 512 * 384;
+
 /// Number of adjacent rows processed together in the horizontal pass.
 ///
 /// Each step of a running sum waits for the one before. Rows are independent, so
@@ -190,8 +198,7 @@ const HROWS: usize = 8;
 /// Repeats the edge pixel outside the image. Bit-identical to blurring one row
 /// after the other (see `passes_match_naive`).
 fn box_blur_horizontal(src: &[Scalar], dst: &mut [Scalar], w: usize, r: usize) {
-    let blocks = src.chunks(HROWS * w).zip(dst.chunks_mut(HROWS * w));
-    for (src, dst) in blocks {
+    let blur_block = |(src, dst): (&[Scalar], &mut [Scalar])| {
         if src.len() == HROWS * w {
             box_blur_rows::<HROWS>(src, dst, w, r);
         } else {
@@ -199,7 +206,19 @@ fn box_blur_horizontal(src: &[Scalar], dst: &mut [Scalar], w: usize, r: usize) {
                 box_blur_rows::<1>(src, dst, w, r);
             }
         }
+    };
+    #[cfg(feature = "rayon")]
+    if src.len() >= PARALLEL_PIXELS {
+        let blocks = src.par_chunks(HROWS * w);
+        blocks
+            .zip(dst.par_chunks_mut(HROWS * w))
+            .with_min_len(4)
+            .for_each(blur_block);
+        return;
     }
+    src.chunks(HROWS * w)
+        .zip(dst.chunks_mut(HROWS * w))
+        .for_each(blur_block);
 }
 
 /// [`box_blur_horizontal`] for exactly `N` rows.
@@ -252,41 +271,60 @@ const VSTRIP: usize = 16;
 /// in exactly the same order as a naive per-column sweep, so the output is
 /// bit-identical to the scalar reference (see `passes_match_naive`).
 fn box_blur_vertical(src: &[Scalar], dst: &mut [Scalar], w: usize, h: usize, r: usize) {
-    let diameter = 2 * r + 1;
-    let inv = 1.0 / diameter as Scalar;
-    let h_i32 = h as i32;
+    #[cfg(feature = "rayon")]
+    if src.len() >= PARALLEL_PIXELS {
+        // One group of whole strips per thread, as a list of row pieces.
+        let strips = w.div_ceil(VSTRIP);
+        let group = strips.div_ceil(rayon::current_num_threads()) * VSTRIP;
+        let mut groups: Vec<Vec<&mut [Scalar]>> = (0..w.div_ceil(group))
+            .map(|_| Vec::with_capacity(h))
+            .collect();
+        for row in dst.chunks_mut(w) {
+            for (rows, piece) in groups.iter_mut().zip(row.chunks_mut(group)) {
+                rows.push(piece);
+            }
+        }
+        groups
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(g, rows)| box_blur_columns(src, rows, g * group, w, r));
+        return;
+    }
+    let mut rows: Vec<&mut [Scalar]> = dst.chunks_mut(w).take(h).collect();
+    box_blur_columns(src, &mut rows, 0, w, r);
+}
 
-    let mut x0 = 0;
-    while x0 < w {
-        let cw = VSTRIP.min(w - x0);
+/// [`box_blur_vertical`] for the columns from `x_start`; `dst` holds the piece of
+/// each row that covers them.
+fn box_blur_columns(src: &[Scalar], dst: &mut [&mut [Scalar]], x_start: usize, w: usize, r: usize) {
+    let (h, columns) = (dst.len(), dst[0].len());
+    let inv = 1.0 / (2 * r + 1) as Scalar;
+
+    for x0 in (0..columns).step_by(VSTRIP) {
+        let cw = VSTRIP.min(columns - x0);
+        let row = |y: usize| &src[y * w + x_start + x0..][..cw];
 
         // One running sum per column in the strip.
         let mut sums = [0.0f32; VSTRIP];
-        for i in 0..diameter {
-            let sy = (i as i32 - r as i32).clamp(0, h_i32 - 1) as usize;
-            let base = sy * w + x0;
-            for c in 0..cw {
-                sums[c] += src[base + c];
+        for i in 0..2 * r + 1 {
+            for (sum, &v) in sums.iter_mut().zip(row(i.saturating_sub(r).min(h - 1))) {
+                *sum += v;
             }
-        }
-        for c in 0..cw {
-            dst[x0 + c] = sums[c] * inv;
         }
 
         // Slide all columns of the strip down together.
-        for y in 1..h {
-            let enter = (y as i32 + r as i32).clamp(0, h_i32 - 1) as usize;
-            let leave = (y as i32 - r as i32 - 1).clamp(0, h_i32 - 1) as usize;
-            let ebase = enter * w + x0;
-            let lbase = leave * w + x0;
-            let obase = y * w + x0;
-            for c in 0..cw {
-                sums[c] += src[ebase + c] - src[lbase + c];
-                dst[obase + c] = sums[c] * inv;
+        for (y, out) in dst.iter_mut().enumerate() {
+            if y > 0 {
+                let enter = row((y + r).min(h - 1));
+                let leave = row(y.saturating_sub(r + 1));
+                for ((sum, &e), &l) in sums.iter_mut().zip(enter).zip(leave) {
+                    *sum += e - l;
+                }
+            }
+            for (o, &sum) in out[x0..][..cw].iter_mut().zip(&sums) {
+                *o = sum * inv;
             }
         }
-
-        x0 += VSTRIP;
     }
 }
 
@@ -364,8 +402,18 @@ mod tests {
         }
 
         // Widths chosen to exercise full strips, a single strip, and tails of
-        // various widths (17 = 16 + 1, 30 = 16 + 14, 7 < 16).
-        for &(w, h) in &[(7usize, 9usize), (16, 16), (17, 5), (30, 13), (64, 40)] {
+        // various widths (17 = 16 + 1, 30 = 16 + 14, 7 < 16). The last two are large
+        // enough for several threads.
+        let sizes = [
+            (7usize, 9usize),
+            (16, 16),
+            (17, 5),
+            (30, 13),
+            (64, 40),
+            (611, 397),
+            (21, 9999),
+        ];
+        for &(w, h) in &sizes {
             let mut src = vec![0.0f32; w * h];
             for (i, v) in src.iter_mut().enumerate() {
                 // Deterministic non-trivial pattern.

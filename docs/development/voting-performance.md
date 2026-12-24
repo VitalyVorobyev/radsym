@@ -22,7 +22,8 @@ they are measured is in [performance.md](performance.md).
 
 `rayon` runs the radii in parallel and sums them in a fixed order, so the gain is
 limited by the number of radii: about 3x to 4x with five to seven radii on 12
-cores.
+cores. On images of at least 512x384 pixels the blur also uses several threads,
+which helps most where there is only one: with fused voting or a single radius.
 
 ## Fused voting is not a drop-in replacement
 

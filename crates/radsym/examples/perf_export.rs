@@ -386,7 +386,8 @@ fn meta() -> Meta {
         rustc: cmd("rustc", &["--version"]).unwrap_or_else(|| "unknown".to_string()),
         git_sha: cmd("git", &["rev-parse", "--short", "HEAD"])
             .unwrap_or_else(|| "unknown".to_string()),
-        git_dirty: cmd("git", &["status", "--porcelain"])
+        // The images written by this program do not count.
+        git_dirty: cmd("git", &["status", "--porcelain", "--", "crates", "Cargo.*"])
             .map(|s| !s.is_empty())
             .unwrap_or(false),
         generated,
