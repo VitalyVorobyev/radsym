@@ -6,7 +6,7 @@ Add the dependency to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-radsym = "0.7"
+radsym = "0.8"
 ```
 
 By default, no optional features are enabled. The core detection pipeline works
@@ -28,7 +28,7 @@ Enable features in `Cargo.toml` as needed:
 
 ```toml
 [dependencies]
-radsym = { version = "0.7", features = ["rayon", "image-io"] }
+radsym = { version = "0.8", features = ["rayon", "image-io"] }
 ```
 
 ## Quick Start: the One-Call API

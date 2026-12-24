@@ -1166,7 +1166,7 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "radsym"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "approx",
  "box-image-pyramid",
@@ -1184,7 +1184,7 @@ dependencies = [
 
 [[package]]
 name = "radsym-py"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "numpy",
  "pyo3",
@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "radsym-wasm"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "js-sys",
  "radsym",
