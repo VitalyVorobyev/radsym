@@ -22,6 +22,10 @@ selected automatically based on kernel size.
 When sigma <= 0.5, the kernel radius would be zero, so the function is a
 no-op.
 
+With the `rayon` feature, the box blur of an image of at least 512x384 pixels runs on
+several threads. Each running sum still adds the same pixels in the same order, so the
+output is bit-identical.
+
 ## Boundary handling
 
 Both paths repeat the edge pixel: a sample outside the image takes the value of the
