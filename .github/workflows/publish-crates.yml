@@ -29,7 +29,7 @@ jobs:
     environment: crates-io
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           lfs: true # testdata/*.png is Git LFS-backed; perf_export_ringgrid decodes it

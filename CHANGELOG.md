@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-25
+
+Dependency updates only; detection results are bit-identical to 0.8.0.
+
+### Changed
+
+- `box-image-pyramid` 2.2.1 or later is required. It fixes the last columns of a
+  pyramid level when its `simd` feature is on. radsym does not turn that feature on,
+  but another crate in the same build can.
+
+### Security
+
+- The npm package is built with `serde_json` 1.0.157 and the Python wheels with
+  `crossbeam-epoch` 0.9.21, which fix published advisories.
+
 ## [0.8.0] - 2026-12-24
 
 Faster detection with the same results, and one way to do each thing.
@@ -821,7 +836,8 @@ Breaking for the `radsym` crate and both binding packages.
 - Zero unsafe code; zero clippy warnings; 138 unit and integration tests.
 - mdBook documentation with full mathematical derivations.
 
-[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/VitalyVorobyev/radsym/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/VitalyVorobyev/radsym/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/VitalyVorobyev/radsym/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/VitalyVorobyev/radsym/compare/v0.6.0...v0.7.0
