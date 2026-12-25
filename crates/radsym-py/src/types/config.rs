@@ -1,4 +1,4 @@
-#[pyclass(name = "FrstConfig", skip_from_py_object)]
+#[pyclass(name = "FrstConfig")]
 #[derive(Clone)]
 pub struct PyFrstConfig {
     pub inner: radsym::FrstConfig,
@@ -71,7 +71,7 @@ impl PyFrstConfig {
 ///     gradient_threshold: Minimum gradient magnitude. Default: 0.0.
 ///     polarity: ``"bright"``, ``"dark"``, or ``"both"``. Default: ``"both"``.
 ///     smoothing_factor: Gaussian smoothing factor. Default: 0.5.
-#[pyclass(name = "RsdConfig", skip_from_py_object)]
+#[pyclass(name = "RsdConfig")]
 #[derive(Clone)]
 pub struct PyRsdConfig {
     pub inner: radsym::RsdConfig,
@@ -138,7 +138,7 @@ impl PyRsdConfig {
 /// Example::
 ///
 ///     nms = radsym.NmsConfig(radius=10, threshold=0.01, max_detections=50)
-#[pyclass(name = "NmsConfig", skip_from_py_object)]
+#[pyclass(name = "NmsConfig")]
 #[derive(Clone)]
 pub struct PyNmsConfig {
     pub inner: radsym::core::nms::NmsConfig,
@@ -189,7 +189,7 @@ impl PyNmsConfig {
 ///         a fraction of the radius. Default: 0.3.
 ///     min_samples: Contour points with a gradient needed to score. Default: 8.
 ///     num_angular_samples: Points sampled along the contour (at least 4). Default: 64.
-#[pyclass(name = "ScoringConfig", skip_from_py_object)]
+#[pyclass(name = "ScoringConfig")]
 #[derive(Clone)]
 pub struct PyScoringConfig {
     pub inner: radsym::ScoringConfig,
@@ -247,7 +247,7 @@ impl PyScoringConfig {
 ///         fraction of its radius. Default: 0.5.
 ///     gradient_threshold: Minimum gradient magnitude used by the center fit. Default: 1e-4.
 ///     num_angular_samples: Angular samples used to find the radius. Default: 64.
-#[pyclass(name = "CircleRefineConfig", skip_from_py_object)]
+#[pyclass(name = "CircleRefineConfig")]
 #[derive(Clone)]
 pub struct PyCircleRefineConfig {
     pub inner: radsym::CircleRefineConfig,
@@ -341,7 +341,7 @@ impl PyCircleRefineConfig {
 ///     max_center_shift_fraction: Maximum center shift from the seed as a radius fraction. Default: 0.4.
 ///     max_axis_ratio: Maximum allowed ellipse axis ratio. Default: 2.5.
 ///     patch_radius: Half-size of the patch that stabilizes the seed center. Default: 12.
-#[pyclass(name = "EllipseRefineConfig", skip_from_py_object)]
+#[pyclass(name = "EllipseRefineConfig")]
 #[derive(Clone)]
 pub struct PyEllipseRefineConfig {
     pub inner: radsym::EllipseRefineConfig,
@@ -460,7 +460,7 @@ impl PyEllipseRefineConfig {
 }
 
 /// Configuration for homography-aware proposal reranking.
-#[pyclass(name = "HomographyRerankConfig", skip_from_py_object)]
+#[pyclass(name = "HomographyRerankConfig")]
 #[derive(Clone)]
 pub struct PyHomographyRerankConfig {
     pub inner: radsym::HomographyRerankConfig,
@@ -561,7 +561,7 @@ impl PyHomographyRerankConfig {
 }
 
 /// Configuration for homography-aware refinement.
-#[pyclass(name = "HomographyEllipseRefineConfig", skip_from_py_object)]
+#[pyclass(name = "HomographyEllipseRefineConfig")]
 #[derive(Clone)]
 pub struct PyHomographyEllipseRefineConfig {
     pub inner: radsym::HomographyEllipseRefineConfig,
@@ -677,7 +677,7 @@ impl PyHomographyEllipseRefineConfig {
 ///     gradient_threshold: Minimum gradient magnitude in the patch. Default: library default.
 ///
 /// Literature: Parthasarathy, Nature Methods 2012.
-#[pyclass(name = "RadialCenterConfig", skip_from_py_object)]
+#[pyclass(name = "RadialCenterConfig")]
 #[derive(Clone)]
 pub struct PyRadialCenterConfig {
     pub inner: radsym::RadialCenterConfig,
@@ -740,7 +740,7 @@ impl PyRadialCenterConfig {
 ///         defaults) are used. Keyword-only. Default: ``None``.
 ///     proposer: Voting algorithm — ``"frst"``, ``"rsd"`` or ``"rsd_fused"``. The
 ///         fused one is faster, but its peaks can lie elsewhere. Keyword-only. Default: ``"frst"``.
-#[pyclass(name = "DetectCirclesConfig", skip_from_py_object)]
+#[pyclass(name = "DetectCirclesConfig")]
 #[derive(Clone)]
 pub struct PyDetectCirclesConfig {
     pub inner: radsym::DetectCirclesConfig,
