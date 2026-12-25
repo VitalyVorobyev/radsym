@@ -69,7 +69,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install maturin numpy pytest rich
-      - run: maturin build -m crates/radsym-py/Cargo.toml -i python --out dist
+      # With --sdist the wheel is built from the source package, as on release.
+      - run: maturin build -m crates/radsym-py/Cargo.toml -i python --sdist --out dist
+      - run: python scripts/check-python-dist.py --sdist dist
       - run: pip install --no-index --no-deps dist/*.whl
       - run: python -m pytest crates/radsym-py/tests
 
