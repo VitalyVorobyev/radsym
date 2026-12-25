@@ -6,7 +6,8 @@ from pathlib import Path
 
 import radsym
 
-STUB = ast.parse((Path(__file__).parents[1] / "radsym.pyi").read_text())
+STUB_FILE = Path(__file__).parents[1] / "python" / "radsym" / "__init__.pyi"
+STUB = ast.parse(STUB_FILE.read_text())
 
 
 def stub_parameters(function):

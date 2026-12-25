@@ -10,6 +10,8 @@ on:
       - ".github/workflows/release-pypi.yml"
       - "crates/radsym-py/Cargo.toml"
       - "crates/radsym-py/pyproject.toml"
+      - "crates/radsym-py/python/**"
+      - "scripts/check-python-dist.py"
 
 env:
   CARGO_TERM_COLOR: always
@@ -116,6 +118,8 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.10"
+      - name: Check that the packages contain the type stubs
+        run: python scripts/check-python-dist.py ${{ matrix.sdist }} dist
       - name: Test the wheel (Python 3.10)
         shell: bash
         run: |

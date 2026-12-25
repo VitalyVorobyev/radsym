@@ -1,4 +1,7 @@
 /target
+# `maturin develop` puts the extension module next to the Python files.
+crates/radsym-py/python/radsym/*.so
+crates/radsym-py/python/radsym/*.pyd
 *.swp
 *.swo
 *~

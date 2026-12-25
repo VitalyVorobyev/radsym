@@ -12,4 +12,7 @@ dependencies = ["numpy>=1.20"]
 
 [tool.maturin]
 features = ["pyo3/extension-module"]
-module-name = "radsym"
+# The Python files live in a package folder, not next to this file: an sdist moves
+# pyproject.toml to its root, and wheels built from it would lose the type stubs.
+python-source = "python"
+module-name = "radsym.radsym"

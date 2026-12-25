@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Python: the Linux wheels since 0.7.1, and installs from the source package, had no
+  type stubs, so type checkers and editors did not know the API. Every wheel and the
+  source package now contain `__init__.pyi` and `py.typed`.
+
 ## [0.8.1] - 2026-12-25
 
 Dependency updates only; detection results are bit-identical to 0.8.0.
