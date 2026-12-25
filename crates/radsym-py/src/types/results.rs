@@ -195,7 +195,7 @@ impl PyRerankedProposal {
 ///         Covariance of the center (x, y) in pixels squared.
 ///     center_sigma (float): Standard deviation of the center along one axis.
 ///     radius_sigma (float): Standard deviation of the (mean) radius.
-#[pyclass(name = "Uncertainty", skip_from_py_object)]
+#[pyclass(name = "Uncertainty")]
 #[derive(Clone, Copy)]
 pub struct PyUncertainty {
     pub inner: radsym::Uncertainty,
