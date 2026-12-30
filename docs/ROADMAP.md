@@ -1,7 +1,7 @@
 # Roadmap
 
 Open work only, in order. Finished work is in [`CHANGELOG.md`](../CHANGELOG.md),
-decisions are in [`decisions/`](decisions/), and algorithms are described in the
+decisions are in the [design notes](design.md), and algorithms are described in the
 [book](../book/src/SUMMARY.md). An item is done when its acceptance test is in the
 test suite.
 
@@ -23,4 +23,4 @@ Radius search through the pyramid: for separate targets, a single run with radii
 apart covers 5 to 100 px (`one_disc_is_found_over_a_wide_range_of_radii`).
 GST (Reisfeld 1995) and iterative voting (Parvin 2007): no use case needs them.
 Fused voting as the pipeline default: its proposals differ too much from those of
-FRST (see [voting performance](development/voting-performance.md)).
+FRST (see [performance](performance.md)).

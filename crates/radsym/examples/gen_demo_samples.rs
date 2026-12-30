@@ -12,7 +12,7 @@
 //!
 //! ## Coordinate convention
 //!
-//! Coordinates follow the library convention (ADR-001): integer `(x, y)` is the
+//! Coordinates follow the library convention (`docs/design.md`): integer `(x, y)` is the
 //! **pixel center**. A disk centered at `(cx, cy)` therefore fills pixel
 //! `(x, y)` according to the distance from `(cx, cy)` evaluated at the integer
 //! pixel coordinate — the same rule the pipeline's synthetic tests use
