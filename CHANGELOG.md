@@ -591,7 +591,7 @@ Production-hardening pass. All changes are backward compatible for existing
   reused via a new internal `gaussian_blur_inplace_buf`. Output is **bit-for-bit
   identical** (covered by a new equivalence test against the previous algorithm).
   Criterion single-thread: −15 % at 512², −8 % at 1024². See
-  [`docs/development/voting-performance.md`](docs/development/voting-performance.md)
+  [`docs/performance.md`](docs/performance.md)
   for the profiling, plus the two production throughput levers it documents:
   `rayon` (≈3–4× on real images, bit-identical) and the existing
   `frst_response_fused` (4–6×, but it drops the orientation term and diverges on

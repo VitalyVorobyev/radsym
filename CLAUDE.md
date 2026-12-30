@@ -1,128 +1,55 @@
 # radsym
 
-Rust library for radial symmetry detection: center proposal generation, local
-circular/elliptical support analysis, support scoring, and local image-space
-refinement. CPU-first, deterministic, composable tools — not a monolithic pipeline.
+Rust library that finds circles, rings and ellipses in grayscale images by radial symmetry: voting proposes centres,
+support scoring ranks them, refinement makes them subpixel. Composable functions plus one ready pipeline
+(`pipeline.rs`), with Python and WebAssembly bindings. Published on crates.io, PyPI and npm (`@vitavision/radsym`).
+Its most demanding user is `ringgrid` (`~/vision/ringgrid`, same owner), through the fused voting path.
 
-## Build Commands
+## Rules
+
+- **Coordinates are `(x = col, y = row)`, and an integer coordinate is the centre of a pixel.** `PixelCoord` is
+  `nalgebra::Point2<f32>`, so a nalgebra major version is a breaking change of radsym.
+- **Output is bit-identical** for every thread count and with `rayon` or `unsafe-opt` on or off. Parallel sums run over
+  a partition that depends on the image and the radii only, in a fixed order (`propose/fused.rs`). Peaks are sorted by
+  score, then y, then x. No `HashMap` in an algorithm path.
+- **`tests/fused_golden.rs` pins the fused response by hash.** A changed hash moves ringgrid's detections: bump the
+  minor version, say so in the changelog, and run ringgrid's gate against the new code.
+- **`f32` for pixels and in the public API**; `f64` only inside a solver.
+- **Layers:** `core` depends on nothing here; `propose` and `support` on `core`; `refine` on `core` and `support`; `affine`
+  on `core` and `propose`; `diagnostics` and `pipeline` on anything.
+- **No heavy dependencies**, no OpenCV. The default build has no optional dependency; each capability is a feature. `affine`
+  is experimental and may break in a minor release.
+- Every public item has rustdoc. An algorithm names its paper there and in `book/src/references.md`.
+- **Claims need evidence**: a failing test before a fix, a criterion run on an idle machine before and after a speedup.
+  Test and publish numbers on scenes with ground truth, at a scale the detector can find.
+- Private images stay in the gitignored `data/`. Never publish their pixels; publish a generated stand-in.
+- Ask when the goal is ambiguous, and push back on a request that would worsen the design.
+
+## Checks (what CI runs)
 
 ```sh
-cargo fmt --all                                                    # format
-cargo clippy --workspace --all-targets --all-features -- -D warnings  # lint
-cargo test --workspace --all-features                              # test (all)
-cargo test -p radsym --no-default-features                         # test (minimal; --workspace would re-enable rayon via radsym-py)
-RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps  # docs (CI enforces)
-cargo bench                                                        # benchmarks
-wasm-pack build crates/radsym-wasm --target web                    # WASM build
-wasm-pack test --safari --headless --release crates/radsym-wasm    # WASM tests (Safari)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo xtask emit-schemas --check                       # without --check after changing a config type
+cargo test --workspace --exclude radsym-wasm --all-features
+cargo test -p radsym --no-default-features             # also with --features rayon, and with unsafe-opt
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
+cargo test -p radsym-wasm --lib && wasm-pack build crates/radsym-wasm --target web --release
+wasm-pack test --headless --safari --release crates/radsym-wasm    # CI uses --chrome
 ```
 
-## Architecture
+Test feature sets with `-p radsym`: in a `--workspace` build, `radsym-py` turns `rayon` and `image-io` back on.
+Test images are in Git LFS.
 
-Workspace with three crates plus a dev-tooling `xtask`:
+## Release
 
-- `crates/radsym/`      — core Rust library
-- `crates/radsym-py/`   — Python bindings via PyO3
-- `crates/radsym-wasm/` — WebAssembly bindings via wasm-bindgen (npm: `@vitavision/radsym`)
-- `xtask/`              — dev tooling (`cargo xtask emit-schemas [--check]`), not published
+Only when the user asked for it. The version lives in the root `Cargo.toml` alone; `pyproject.toml` reads it. Bump it, run
+`cargo update --workspace` (never a plain `cargo update`), move the changelog's Unreleased section, merge the PR, then
+push the tag `vX.Y.Z`: it publishes to crates.io, PyPI and npm. A macOS job cancelled with "not acquired by Runner" is
+missing capacity: `gh run rerun <id> --failed`.
 
-### radsym modules
+## Docs
 
-- `core/`         — types, image view, errors, NMS, geometry, gradient (Sobel/Scharr),
-                     homography, circle fitting (Kåsa)
-- `propose/`      — FRST, RSD, center voting, proposal extraction,
-                     homography-aware FRST and reranking
-- `support/`      — support scoring, radial gradient profile
-- `refine/`       — Parthasarathy radial center, circle/ellipse refinement,
-                     homography-aware ellipse refinement
-- `affine/`       — (feature-gated) affine-aware extensions (GFRS)
-- `diagnostics/`  — heatmaps, overlays, export
-
-## Coordinate Convention
-
-**(x=col, y=row)** everywhere. Matches `nalgebra::Point2<f32>`. x increases
-rightward, y increases downward. `PixelCoord = nalgebra::Point2<f32>`.
-
-## Scalar Precision
-
-`f32` everywhere for pixel-level computation. No `f64` in public API.
-
-## Feature Flags
-
-- `default = []` (no default features)
-- `rayon` — parallel execution
-- `image-io` — file I/O via `image` crate
-- `affine` — experimental affine-aware extensions
-- `serde` — serialization for configs/results
-- `schemars` — `JsonSchema` for the detection config types (implies `serde`);
-  `cargo xtask emit-schemas` writes `schemas/detect_circles_config.json`
-  (CI runs it with `--check`; re-emit and commit after changing a config type)
-- `unsafe-opt` — unchecked-indexing fast paths in the voting hot loops (RSD/FRST
-  scatter). Indices proven in-bounds by preceding range checks; identical output
-  to the safe build. Off by default; opt in for the voting speedup.
-
-## Dependency Rules
-
-- `core/` must not depend on algorithm modules
-- `propose/`, `support/` depend only on `core/`
-- `refine/` depends on `core/` and `support/`
-- `affine/` depends on `core/` and `propose/`
-- `diagnostics/` may depend on all other modules
-- No opencv or heavy vision deps. `nalgebra` only for linear algebra.
-
-## Key Conventions
-
-- `thiserror` for all error types
-- Concrete `ImageView<'a, T>` struct for image abstraction (not a trait)
-- No allocations in hot loops where avoidable
-- Deterministic output ordering
-- Every public item must have rustdoc
-- Literature traceability: algorithm implementations must cite source paper
-
-## Versioning
-
-- **Single source of truth**: `[workspace.package] version` in root `Cargo.toml`
-- `crates/radsym/Cargo.toml` and `crates/radsym-py/Cargo.toml` use
-  `version.workspace = true`
-- `crates/radsym-py/pyproject.toml` uses `dynamic = ["version"]` so maturin
-  reads the version from `Cargo.toml` automatically — **never hardcode a
-  version in pyproject.toml**
-- When bumping the version: update **only** root `Cargo.toml` and `CHANGELOG.md`
-
-## Testing
-
-- Synthetic test generators for circles, rings, ellipses
-- Property tests: deterministic ordering, translation sanity
-- Benchmark with criterion before optimizing hot paths
-- **Performance metrics and overlays must be evaluated on sensible,
-  ground-truthed examples — not dummy computation.** The performance page and
-  any published detection overlay must exercise the detector at a realistic
-  scale on a feature it can actually find (verified against ground truth), so
-  the numbers and pictures reflect real detection quality. Configs must match
-  the feature scale (e.g. pyramid-downscale large features rather than searching
-  mismatched radii). Examples that use private data must not publish its pixels —
-  validate privately and publish a generated stand-in instead.
-
-## Working Principles
-
-- **Every conclusion must be backed by reproducible proof.** Do not claim
-  something works, is correct, or is equivalent without a passing test, a
-  concrete benchmark result, or a verifiable code trace. "It should work" is
-  not acceptable — run the test, show the output.
-- **When in doubt, stop and ask.** If a requirement is ambiguous, a design
-  trade-off is unclear, or you are unsure whether a change is safe, ask the
-  user before proceeding. Do not guess or assume intent.
-
-## Algorithm Families
-
-| Family | Module | Source |
-|--------|--------|--------|
-| FRST | `propose::frst` | Loy & Zelinsky, ECCV 2002 / TPAMI 2003 |
-| RSD | `propose::rsd` | Barnes, Zelinsky, Fletcher, IEEE T-ITS 2008 |
-| Radial center | `refine::radial_center` | Parthasarathy, Nature Methods 2012 |
-| GFRS | `affine::propose` | Ni, Singh, Bahlmann, CVPR 2012 |
-| Kåsa circle fit | `core::circle_fit` | Kåsa, IEEE T-IM 1976 |
-| Gradient thinning (NMS) | `core::gradient::thin_gradient` | Canny, IEEE TPAMI 1986 |
-| Ellipse refinement | `refine::ellipse` | Fitzgibbon et al., TPAMI 1999 |
-| Homography FRST | `propose::homography` | Novel: FRST in rectified space |
-| Homography refinement | `refine::homography` | Novel: circle fit in rectified space |
+`docs/design.md`: decisions and their reasons. `docs/performance.md`: how to measure, levers, what was rejected.
+`docs/ROADMAP.md`: open work and what is not planned. `book/`: algorithms, for users. Developer docs hold what is true
+now, rewritten in place; history belongs to git and `CHANGELOG.md`.

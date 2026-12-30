@@ -243,7 +243,7 @@ function render(data) {
     "Measured with <code>" + m.source + "</code> on <b style='color:var(--ink)'>" + m.cpu +
     "</b> (single-thread, median of " + m.repeats + " reps; large images use fewer). Regenerate with " +
     "<code>cargo run --release -p radsym --example perf_export --features image-io,serde -- " +
-    ".github/pages/performance/data.json</code>. Methodology: <code>docs/development/performance.md</code>.";
+    ".github/pages/performance/data.json</code>. Methodology: <code>docs/performance.md</code>.";
 }
 
 fetch("./data.json").then(r => r.json()).then(render).catch(e => {

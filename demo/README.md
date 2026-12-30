@@ -55,7 +55,7 @@ open http://localhost:8080/demo/
 
 The library reports centers in a **pixel-center** convention (integer
 coordinate = pixel center; see
-[`docs/decisions/001-coordinate-convention.md`](../docs/decisions/001-coordinate-convention.md)).
+[`docs/design.md`](../docs/design.md)).
 On a canvas, `drawImage(img, 0, 0)` puts that pixel's center at
 `(x + 0.5, y + 0.5)`, so every positional overlay maps an image coordinate `c`
 to display coordinate `(c + 0.5) · displayScale`. Overlays are drawn on a

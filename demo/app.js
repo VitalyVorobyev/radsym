@@ -1,6 +1,6 @@
 // radsym interactive demo — WASM driver + pixel-accurate overlay engine.
 //
-// Coordinate convention (see ADR-001 and gen_demo_samples.rs): the library
+// Coordinate convention (see docs/design.md and gen_demo_samples.rs): the library
 // reports centers where an integer coordinate is the PIXEL CENTER. On a canvas,
 // `drawImage(img, 0, 0)` places that pixel's center at (x + 0.5, y + 0.5).
 // Every positional overlay therefore maps image coord `c` to display coord
