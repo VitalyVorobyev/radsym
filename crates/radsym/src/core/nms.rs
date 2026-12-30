@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use super::coords::PixelCoord;
 use super::image_view::ImageView;
+use super::parallel::map_indices;
 use super::scalar::Scalar;
 
 /// Configuration for non-maximum suppression.
@@ -123,20 +124,26 @@ pub fn non_maximum_suppression(response: &ImageView<'_, Scalar>, config: &NmsCon
     let w = response.width();
     let h = response.height();
     let r = config.radius;
-    let mut peaks = Vec::new();
     // Peaks closer than `r` to the border have no complete window.
-    for y in (r..h.saturating_sub(r)).step_by(r.saturating_add(1)) {
-        for x in (r..w.saturating_sub(r)).step_by(r.saturating_add(1)) {
-            let (xs, ys) = (x..(x + r + 1).min(w - r), y..(y + r + 1).min(h - r));
+    let block = r.saturating_add(1);
+    let (y_end, x_end) = (h.saturating_sub(r), w.saturating_sub(r));
+    let block_rows = y_end.saturating_sub(r).div_ceil(block);
+    let mut peaks = map_indices(block_rows, |i| {
+        let y = r + i * block;
+        let mut row = Vec::new();
+        for x in (r..x_end).step_by(block) {
+            let (xs, ys) = (x..(x + block).min(x_end), y..(y + block).min(y_end));
             let (px, py, score) = block_maximum(response, xs, ys);
             if score >= config.threshold && is_peak(response, px, py, config) {
-                peaks.push(Peak {
+                row.push(Peak {
                     position: PixelCoord::new(px as Scalar, py as Scalar),
                     score,
                 });
             }
         }
-    }
+        row
+    })
+    .concat();
 
     // Sort by descending score (deterministic: break ties by y then x)
     peaks.sort_by(|a, b| {

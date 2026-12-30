@@ -7,6 +7,7 @@
 
 use super::error::Result;
 use super::image_view::{ImageView, OwnedImage};
+use super::parallel::{for_each_chunk_pair, map_indices};
 use super::scalar::Scalar;
 
 /// A pixel type that can be read as a scalar intensity for gradient computation.
@@ -25,7 +26,7 @@ use super::scalar::Scalar;
 ///
 /// [`FrstConfig::gradient_threshold`]: crate::FrstConfig
 /// [`RadialCenterConfig::gradient_threshold`]: crate::RadialCenterConfig
-pub trait SourcePixel: Copy {
+pub trait SourcePixel: Copy + Sync {
     /// Convert this pixel to a scalar intensity.
     fn to_scalar(self) -> Scalar;
 }
@@ -124,14 +125,56 @@ impl GradientField {
 
     /// Maximum gradient magnitude across the entire field.
     pub fn max_magnitude(&self) -> Scalar {
-        let gx = self.gx.data();
-        let gy = self.gy.data();
-        gx.iter()
-            .zip(gy.iter())
-            .map(|(&x, &y)| x * x + y * y)
-            .fold(0.0f32, Scalar::max)
-            .sqrt()
+        let len = CHUNK_ROWS * self.width();
+        let chunks: Vec<(&[Scalar], &[Scalar])> = self
+            .gx
+            .data()
+            .chunks(len)
+            .zip(self.gy.data().chunks(len))
+            .collect();
+        map_indices(chunks.len(), |i| {
+            let (gx, gy) = chunks[i];
+            gx.iter()
+                .zip(gy)
+                .map(|(&x, &y)| x * x + y * y)
+                .fold(0.0f32, Scalar::max)
+        })
+        .into_iter()
+        .fold(0.0f32, Scalar::max)
+        .sqrt()
     }
+}
+
+/// Image rows per task of the row-parallel passes.
+const CHUNK_ROWS: usize = 32;
+
+/// The gradient that `stencil` gives for the 3×3 neighbourhood (row by row) of
+/// every pixel; zero on the image border.
+fn stencil_gradient<P: SourcePixel>(
+    image: &ImageView<'_, P>,
+    stencil: impl Fn([[Scalar; 3]; 3]) -> (Scalar, Scalar) + Sync,
+) -> Result<GradientField> {
+    let (w, h) = (image.width(), image.height());
+    let (stride, src) = (image.stride(), image.as_slice());
+    let mut gx = OwnedImage::<Scalar>::zeros(w, h)?;
+    let mut gy = OwnedImage::<Scalar>::zeros(w, h)?;
+    for_each_chunk_pair(gx.data_mut(), gy.data_mut(), CHUNK_ROWS * w, |i, gx, gy| {
+        for (r, (gx, gy)) in gx.chunks_mut(w).zip(gy.chunks_mut(w)).enumerate() {
+            let y = i * CHUNK_ROWS + r;
+            if y == 0 || y + 1 >= h || w < 3 {
+                continue;
+            }
+            let row = |y: usize| src[y * stride..][..w].windows(3);
+            let rows = row(y - 1).zip(row(y)).zip(row(y + 1));
+            let out = gx[1..].iter_mut().zip(&mut gy[1..]);
+            for (((above, here), below), (gx, gy)) in rows.zip(out) {
+                let read = |p: &[P]| [p[0].to_scalar(), p[1].to_scalar(), p[2].to_scalar()];
+                let (dx, dy) = stencil([read(above), read(here), read(below)]);
+                (*gx, *gy) = finite_or_zero(dx, dy);
+            }
+        }
+    });
+    Ok(GradientField { gx, gy })
 }
 
 /// `(dx, dy)`, or zero if the squared magnitude is not finite.
@@ -174,40 +217,14 @@ fn finite_or_zero(dx: Scalar, dy: Scalar) -> (Scalar, Scalar) {
 /// assert!(gx > 20.0, "expected strong gx at step edge, got {gx}");
 /// ```
 pub fn sobel_gradient<P: SourcePixel>(image: &ImageView<'_, P>) -> Result<GradientField> {
-    let w = image.width();
-    let h = image.height();
-    let stride = image.stride();
-    let src = image.as_slice();
-    let mut gx = OwnedImage::<Scalar>::zeros(w, h)?;
-    let mut gy = OwnedImage::<Scalar>::zeros(w, h)?;
-
-    let gx_data = gx.data_mut();
-    let gy_data = gy.data_mut();
-
-    for y in 1..h - 1 {
-        let row_prev = (y - 1) * stride;
-        let row_curr = y * stride;
-        let row_next = (y + 1) * stride;
-        for x in 1..w - 1 {
-            // Direct slice access — loop bounds guarantee all neighbors are in-bounds.
-            let p00 = src[row_prev + x - 1].to_scalar();
-            let p10 = src[row_prev + x].to_scalar();
-            let p20 = src[row_prev + x + 1].to_scalar();
-            let p01 = src[row_curr + x - 1].to_scalar();
-            let p21 = src[row_curr + x + 1].to_scalar();
-            let p02 = src[row_next + x - 1].to_scalar();
-            let p12 = src[row_next + x].to_scalar();
-            let p22 = src[row_next + x + 1].to_scalar();
-
+    stencil_gradient(
+        image,
+        |[[p00, p10, p20], [p01, _, p21], [p02, p12, p22]]| {
             let dx = (-p00 + p20 - 2.0 * p01 + 2.0 * p21 - p02 + p22) / 8.0;
             let dy = (-p00 - 2.0 * p10 - p20 + p02 + 2.0 * p12 + p22) / 8.0;
-
-            let idx = y * w + x;
-            (gx_data[idx], gy_data[idx]) = finite_or_zero(dx, dy);
-        }
-    }
-
-    Ok(GradientField { gx, gy })
+            (dx, dy)
+        },
+    )
 }
 
 /// Compute gradient magnitude image from a gradient field.
@@ -390,41 +407,16 @@ pub enum GradientOperator {
 /// assert!(gx > 20.0, "expected strong gx at step edge, got {gx}");
 /// ```
 pub fn scharr_gradient<P: SourcePixel>(image: &ImageView<'_, P>) -> Result<GradientField> {
-    let w = image.width();
-    let h = image.height();
-    let stride = image.stride();
-    let src = image.as_slice();
-    let mut gx = OwnedImage::<Scalar>::zeros(w, h)?;
-    let mut gy = OwnedImage::<Scalar>::zeros(w, h)?;
-
-    let gx_data = gx.data_mut();
-    let gy_data = gy.data_mut();
-
-    for y in 1..h - 1 {
-        let row_prev = (y - 1) * stride;
-        let row_curr = y * stride;
-        let row_next = (y + 1) * stride;
-        for x in 1..w - 1 {
-            let p00 = src[row_prev + x - 1].to_scalar();
-            let p10 = src[row_prev + x].to_scalar();
-            let p20 = src[row_prev + x + 1].to_scalar();
-            let p01 = src[row_curr + x - 1].to_scalar();
-            let p21 = src[row_curr + x + 1].to_scalar();
-            let p02 = src[row_next + x - 1].to_scalar();
-            let p12 = src[row_next + x].to_scalar();
-            let p22 = src[row_next + x + 1].to_scalar();
-
+    stencil_gradient(
+        image,
+        |[[p00, p10, p20], [p01, _, p21], [p02, p12, p22]]| {
             let dx =
                 (-3.0 * p00 + 3.0 * p20 - 10.0 * p01 + 10.0 * p21 - 3.0 * p02 + 3.0 * p22) / 32.0;
             let dy =
                 (-3.0 * p00 - 10.0 * p10 - 3.0 * p20 + 3.0 * p02 + 10.0 * p12 + 3.0 * p22) / 32.0;
-
-            let idx = y * w + x;
-            (gx_data[idx], gy_data[idx]) = finite_or_zero(dx, dy);
-        }
-    }
-
-    Ok(GradientField { gx, gy })
+            (dx, dy)
+        },
+    )
 }
 
 /// Compute the gradient field using the specified operator.

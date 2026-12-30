@@ -340,19 +340,19 @@ pub struct RsdBandsConfig {
     pub gradient_threshold: Scalar,
     /// Which polarity to detect (all bands).
     pub polarity: Polarity,
-    /// Soft cap, in bytes, on the scratch accumulators of the radius
-    /// segments (one `f32` image each), on top of the returned maps (one
-    /// image per band) and, with `rayon`, a list of the voting pixels (20
-    /// bytes each). Past it the segments are voted in groups, each group one
-    /// more read of the gradient; at least one segment is always in flight.
+    /// Soft cap, in bytes, on the scratch accumulators: up to six `f32`
+    /// images per radius segment in flight, one per band being blurred. They
+    /// come on top of the returned maps (one image per band) and a list of the
+    /// voting pixels (20 bytes each). Past the cap the segments are voted in
+    /// groups; at least one segment is always in flight.
     /// The output does not depend on it. Default:
     /// [`Self::DEFAULT_SCRATCH_BUDGET_BYTES`].
     pub scratch_budget_bytes: usize,
 }
 
 impl RsdBandsConfig {
-    /// Default [`Self::scratch_budget_bytes`]: 256 MiB, e.g. ~170 segment
-    /// accumulators at 720×540 or 5 at 4000×3000.
+    /// Default [`Self::scratch_budget_bytes`]: 256 MiB, e.g. 28 segments in
+    /// flight at 720×540 or one at 4000×3000.
     pub const DEFAULT_SCRATCH_BUDGET_BYTES: usize = 256 << 20;
 
     /// A configuration with the default scratch budget.
@@ -416,8 +416,7 @@ impl RsdBandsConfig {
 ///
 /// The union of the radii is cut at the band boundaries into segments (maximal
 /// runs of radii that belong to the same bands, at most 16 radii each). Every
-/// segment is voted into its own accumulator — one pass over the gradient for
-/// all of them, or with `rayon` one task per segment; band `i` is the sum of
+/// segment is voted into its own accumulator; band `i` is the sum of
 /// its segments' accumulators, in ascending radius order, then blurred with
 /// `sigma = smoothing_factor * median(radii)` like [`rsd_response_fused`].
 /// See [`RsdBandsConfig::scratch_budget_bytes`] for the memory bound.
@@ -425,9 +424,9 @@ impl RsdBandsConfig {
 /// # Relation to `rsd_response_fused`
 ///
 /// The sums differ from one [`rsd_response_fused`] per band by `f32` rounding
-/// only (in practice ~1e-6 of the band's peak): `rsd_response_fused` adds a
-/// pixel's votes per source-row partition, this function per segment and then
-/// across segments.
+/// only (in practice ~1e-6 of the band's peak): this function sums a pixel's
+/// votes per segment first and then across segments. A band of one segment
+/// gives the same bits.
 ///
 /// The output does not depend on the scratch budget, on `rayon`, or on the
 /// thread count.

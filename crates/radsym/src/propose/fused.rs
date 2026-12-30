@@ -1,47 +1,46 @@
-//! Shared fused multi-radius voting used by the fused FRST/RSD passes and by
-//! the multi-band RSD pass.
+//! Shared fused multi-radius voting used by the fused RSD pass and by the
+//! multi-band RSD pass.
 //!
 //! Every pixel with a non-zero gradient that clears the threshold votes its
-//! magnitude at `round(±(gx, gy) / |g| * r)` for every radius `r`. The kernel
-//! ([`Voter::vote_rows`]) visits source pixels in raster order and, per pixel,
-//! radii in ascending order with the vote along the gradient before the one
-//! against it.
+//! magnitude at `round(±(gx, gy) / |g| * r)` for every radius `r`
+//! ([`Voter::vote`]).
 //!
-//! ## Determinism of the single-band pass
+//! ## Order of the votes
 //!
-//! [`fused_voting_pass`] splits the *source* rows into fixed partitions of
-//! [`partition_rows`] rows (a function of the largest radius only, never of the
-//! thread count). Each partition votes into its own accumulator covering just
-//! the rows its votes can reach (its rows ± the largest radius); the partition
-//! accumulators are then added into the response in ascending partition order.
-//! The sequential build (no `rayon`, or one thread) walks the same partitions
-//! in the same order, so the result is bit-identical with `rayon` on or off and
-//! for any thread count. Compared with one raster pass (radsym ≤ 0.4) only the
-//! `f32` summation order changes.
+//! The votes of neighbouring pixels scatter over a disc of the largest radius.
+//! Voting in raster order over a wide image therefore leaves the processor
+//! caches at almost every vote. Instead the source pixels are taken in *cells*
+//! of [`CELL_ROWS`] × [`CELL_COLS`] pixels. A *strip* is a few rows of cells;
+//! each column of cells in it votes into its own small window (the cells ± the
+//! largest radius), and the windows are added into the strip's accumulator
+//! from left to right. The strips' accumulators are added into the output from
+//! top to bottom.
 //!
-//! ## Multi-plane voting
+//! ## Determinism
 //!
-//! The multi-band pass votes into several *planes* (one `w × h` image per run
-//! of radii, stored one after the other). A plane is always one raster pass of
-//! its own radii, so it does not matter whether the planes are filled together
-//! in one gradient pass (sequential) or each by its own task (`rayon`, over a
-//! precomputed list of the voting pixels): the planes are bit-identical.
+//! Cells and strips depend on the image size and the largest radius only.
+//! With `rayon` the strips are tasks, but the order of every sum stays the one
+//! above, so the output is bit-identical with `rayon` on or off and for any
+//! thread count.
 
 use core::ops::Range;
 
 use crate::core::error::Result;
 use crate::core::gradient::GradientField;
 use crate::core::image_view::OwnedImage;
+use crate::core::parallel::{for_each_chunk, map_indices};
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 
-use crate::core::unchecked::{add_at, ld};
+use crate::core::unchecked::add_at;
 
-#[cfg(feature = "rayon")]
-use rayon::prelude::*;
+/// Rows and columns of a source cell. Fixed, so the summation order (and with
+/// it the output) does not depend on the thread count.
+const CELL_ROWS: usize = 32;
+const CELL_COLS: usize = 128;
 
-/// Smallest source-row partition of the single-band pass.
-const MIN_PARTITION_ROWS: usize = 32;
+/// Output rows that one task sums over the strips.
+const SUM_ROWS: usize = 32;
 
 /// Compute the median of a non-empty slice of radii.
 pub(crate) fn compute_median_radius(radii: &[u32]) -> Scalar {
@@ -55,22 +54,26 @@ pub(crate) fn compute_median_radius(radii: &[u32]) -> Scalar {
     }
 }
 
-/// Rows a vote can travel: `|round(d * r)| ≤ r_max + 1` for a unit direction
-/// (`|d|` may exceed 1 by an ulp). Only bounds which rows are scanned or
-/// buffered; every vote is still range-checked.
-fn reach(r_max: Scalar, h: usize) -> usize {
-    if r_max.is_finite() && r_max < h as Scalar {
+/// Pixels a vote can travel along an image side of `len` pixels:
+/// `|round(d * r)| ≤ r_max + 1` for a unit direction (`|d|` may exceed 1 by an
+/// ulp). Only sizes the accumulators; every vote is still range-checked.
+fn reach(r_max: Scalar, len: usize) -> usize {
+    if r_max.is_finite() && r_max < len as Scalar {
         r_max.ceil() as usize + 1
     } else {
-        h
+        len
     }
 }
 
-/// Source rows per partition of the single-band pass for votes travelling up
-/// to `reach` rows: at least [`MIN_PARTITION_ROWS`] and at least `reach / 2`,
-/// so the partition accumulators (rows ± `reach`) total at most ~5 images.
-pub(crate) fn partition_rows(reach: usize) -> usize {
-    MIN_PARTITION_ROWS.max(reach.div_ceil(2))
+/// Most images the strip accumulators of one vote amount to (see
+/// [`strip_cells`]).
+pub(crate) const MAX_STRIP_IMAGES: usize = 5;
+
+/// Cell rows per strip for votes travelling up to `reach` rows: a strip is at
+/// least half as tall as `reach`, so the strips' accumulators (their rows ±
+/// `reach`) total at most ~5 images.
+fn strip_cells(reach: usize) -> usize {
+    reach.div_ceil(2 * CELL_ROWS).max(1)
 }
 
 /// The radius-independent inputs of a voting pass.
@@ -84,33 +87,7 @@ pub(crate) struct Voter<'a> {
     vote_neg: bool,
 }
 
-/// The radii of a voting pass split into planes: plane `p` holds
-/// `radii[bounds[p]..bounds[p + 1]]` (radii ascending; `bounds` starts at 0,
-/// ends at `radii.len()`, non-decreasing).
-#[derive(Clone, Copy)]
-pub(crate) struct Planes<'a> {
-    pub(crate) radii: &'a [Scalar],
-    pub(crate) bounds: &'a [usize],
-}
-
-impl Planes<'_> {
-    pub(crate) fn count(&self) -> usize {
-        self.bounds.len() - 1
-    }
-
-    fn check(&self) {
-        let b = self.bounds;
-        assert!(b.len() >= 2 && b[0] == 0 && b[b.len() - 1] == self.radii.len());
-        assert!(b.windows(2).all(|p| p[0] <= p[1]));
-        assert!(
-            self.radii.windows(2).all(|p| p[0] <= p[1]),
-            "radii must ascend"
-        );
-    }
-}
-
-/// A voting pixel of the precomputed list used by per-plane tasks.
-#[cfg(feature = "rayon")]
+/// A voting pixel: position, unit gradient direction, gradient magnitude.
 #[derive(Clone, Copy)]
 struct Source {
     x: u32,
@@ -120,57 +97,58 @@ struct Source {
     mag: Scalar,
 }
 
-/// Where the votes of a call to [`Voter::vote_rows`] go: `out` holds the target
-/// rows `rows` of `planes` planes, the vote of plane `p` for `(x, y)` at
-/// `p * plane_len + (y - rows.start) * w + x` with
-/// `plane_len = rows.len() * w`.
-struct Target {
-    t0: isize,
-    t1: isize,
-    w: usize,
-    plane_len: usize,
+/// The voting pixels of [`CELL_ROWS`] image rows, cell by cell from left to
+/// right, in raster order within a cell.
+pub(crate) struct CellRow {
+    sources: Vec<Source>,
+    /// Cell `c` is `sources[ends[c - 1]..ends[c]]` (from 0 for the first).
+    ends: Vec<usize>,
 }
 
-impl Target {
-    /// `out[(plane, py, px)] += mag` if `(px, py)` is inside the target rows;
-    /// `plane` is the plane index times `plane_len`.
+impl CellRow {
+    fn cell(&self, c: usize) -> &[Source] {
+        let start = if c == 0 { 0 } else { self.ends[c - 1] };
+        &self.sources[start..self.ends[c]]
+    }
+}
+
+/// An accumulator over the image pixels `cols × rows`.
+struct Window<'a> {
+    rows: Range<usize>,
+    cols: Range<usize>,
+    data: &'a mut [Scalar],
+}
+
+impl Window<'_> {
+    /// Add `mag` at image pixel `(px, py)` if it is inside the window.
     #[inline(always)]
-    fn add(&self, px: isize, py: isize, plane: usize, mag: Scalar, out: &mut [Scalar]) {
-        if px >= 0 && (px as usize) < self.w && py >= self.t0 && py < self.t1 {
-            // `0 ≤ px < w`, `t0 ≤ py < t1` and `plane ≤ (planes - 1)·plane_len`
-            // with `plane_len = (t1 - t0)·w` ⇒ the index is
-            // `< planes·plane_len = out.len()` (asserted by the callers).
-            let at = plane + (py - self.t0) as usize * self.w + px as usize;
-            add_at(out, at, mag);
+    fn add(&mut self, px: isize, py: isize, mag: Scalar) {
+        // A negative coordinate wraps to a huge one and fails the comparison.
+        let x = (px as usize).wrapping_sub(self.cols.start);
+        let y = (py as usize).wrapping_sub(self.rows.start);
+        let width = self.cols.len();
+        if x < width && y < self.rows.len() {
+            // `x < width` and `y < rows.len()` ⇒ the index is
+            // `< rows.len() * width = data.len()` (asserted by `vote`).
+            add_at(self.data, y * width + x, mag);
         }
     }
 
-    /// Vote one source pixel at every radius of every plane.
-    #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
-    fn scatter<const POS: bool, const NEG: bool>(
-        &self,
-        x: isize,
-        y: isize,
-        dx: Scalar,
-        dy: Scalar,
-        mag: Scalar,
-        planes: Planes<'_>,
-        out: &mut [Scalar],
-    ) {
-        let mut plane = 0;
-        for run in planes.bounds.windows(2) {
-            for &n in &planes.radii[run[0]..run[1]] {
-                let ox = (dx * n).round() as isize;
-                let oy = (dy * n).round() as isize;
+    /// Vote `sources` in order, each at every radius.
+    fn vote<const POS: bool, const NEG: bool>(&mut self, sources: &[Source], radii: &[Scalar]) {
+        assert_eq!(self.data.len(), self.rows.len() * self.cols.len());
+        for s in sources {
+            let (x, y) = (s.x as isize, s.y as isize);
+            for &r in radii {
+                let ox = (s.dx * r).round() as isize;
+                let oy = (s.dy * r).round() as isize;
                 if POS {
-                    self.add(x + ox, y + oy, plane, mag, out);
+                    self.add(x + ox, y + oy, s.mag);
                 }
                 if NEG {
-                    self.add(x - ox, y - oy, plane, mag, out);
+                    self.add(x - ox, y - oy, s.mag);
                 }
             }
-            plane += self.plane_len;
         }
     }
 }
@@ -192,93 +170,26 @@ impl<'a> Voter<'a> {
         }
     }
 
-    /// Rows a vote at radius `r_max` can travel in this image.
-    pub(crate) fn reach(&self, r_max: Scalar) -> usize {
-        reach(r_max, self.h)
-    }
-
-    /// Vote the source rows `src` into the target rows `rows` of every plane
-    /// of `out` (layout in [`Target`]; `out` zeroed or holding earlier sums).
-    pub(crate) fn vote_rows(
-        &self,
-        planes: Planes<'_>,
-        src: Range<usize>,
-        rows: Range<usize>,
-        out: &mut [Scalar],
-    ) {
-        planes.check();
-        let (w, h) = (self.w, self.h);
-        assert!(src.end <= h && rows.start <= rows.end && rows.end <= h);
-        let target = Target {
-            t0: rows.start as isize,
-            t1: rows.end as isize,
-            w,
-            plane_len: rows.len() * w,
+    fn cell_row(&self, index: usize) -> CellRow {
+        let w = self.w;
+        let rows = index * CELL_ROWS..((index + 1) * CELL_ROWS).min(self.h);
+        let mut out = CellRow {
+            sources: Vec::new(),
+            ends: Vec::with_capacity(w.div_ceil(CELL_COLS)),
         };
-        assert_eq!(out.len(), planes.count() * target.plane_len);
-        if planes.radii.is_empty() || rows.is_empty() {
-            return;
-        }
-        match (self.vote_pos, self.vote_neg) {
-            (true, true) => self.vote_rows_with::<true, true>(planes, src, &target, out),
-            (true, false) => self.vote_rows_with::<true, false>(planes, src, &target, out),
-            (false, true) => self.vote_rows_with::<false, true>(planes, src, &target, out),
-            (false, false) => {}
-        }
-    }
-
-    fn vote_rows_with<const POS: bool, const NEG: bool>(
-        &self,
-        planes: Planes<'_>,
-        src: Range<usize>,
-        target: &Target,
-        out: &mut [Scalar],
-    ) {
-        let w = self.w;
-        for y in src {
-            for x in 0..w {
-                let idx = y * w + x;
-                // `idx = y*w + x` with `y < h`, `x < w` ⇒ `idx < w*h`, in bounds.
-                let gx = ld(self.gx, idx);
-                let gy = ld(self.gy, idx);
-                let mag_sq = gx * gx + gy * gy;
-                if mag_sq < self.thresh_sq || mag_sq == 0.0 {
-                    continue;
-                }
-                let mag = mag_sq.sqrt();
-                let inv_mag = mag.recip();
-                target.scatter::<POS, NEG>(
-                    x as isize,
-                    y as isize,
-                    gx * inv_mag,
-                    gy * inv_mag,
-                    mag,
-                    planes,
-                    out,
-                );
-            }
-        }
-    }
-
-    /// The voting pixels in raster order, with the direction and magnitude
-    /// [`Self::vote_rows`] computes for them.
-    #[cfg(feature = "rayon")]
-    fn sources(&self) -> Vec<Source> {
-        let w = self.w;
-        let rows: Vec<Vec<Source>> = (0..self.h)
-            .into_par_iter()
-            .map(|y| {
-                let mut row = Vec::new();
-                for x in 0..w {
-                    let idx = y * w + x;
-                    let (gx, gy) = (self.gx[idx], self.gy[idx]);
+        for x0 in (0..w).step_by(CELL_COLS) {
+            let cols = x0..(x0 + CELL_COLS).min(w);
+            for y in rows.clone() {
+                let line = y * w + cols.start..y * w + cols.end;
+                let gradient = self.gx[line.clone()].iter().zip(&self.gy[line]);
+                for (x, (&gx, &gy)) in cols.clone().zip(gradient) {
                     let mag_sq = gx * gx + gy * gy;
                     if mag_sq < self.thresh_sq || mag_sq == 0.0 {
                         continue;
                     }
                     let mag = mag_sq.sqrt();
                     let inv_mag = mag.recip();
-                    row.push(Source {
+                    out.sources.push(Source {
                         x: x as u32,
                         y: y as u32,
                         dx: gx * inv_mag,
@@ -286,144 +197,115 @@ impl<'a> Voter<'a> {
                         mag,
                     });
                 }
-                row
-            })
-            .collect();
-        rows.concat()
-    }
-
-    /// Fill every plane (`w × h` each, stored one after the other in `out`,
-    /// zeroed). Each plane is one raster pass of its own radii, so the result
-    /// does not depend on whether planes are voted together or apart.
-    pub(crate) fn vote_planes(&self, planes: Planes<'_>, out: &mut [Scalar]) {
-        let h = self.h;
-        #[cfg(feature = "rayon")]
-        if planes.count() > 1 && rayon::current_num_threads() > 1 {
-            let w = self.w;
-            planes.check();
-            assert_eq!(out.len(), planes.count() * w * h);
-            let sources = self.sources();
-            let target = Target {
-                t0: 0,
-                t1: h as isize,
-                w,
-                plane_len: w * h,
-            };
-            out.par_chunks_mut(w * h)
-                .zip(planes.bounds.par_windows(2))
-                .for_each(|(plane, run)| {
-                    let one = Planes {
-                        radii: &planes.radii[run[0]..run[1]],
-                        bounds: &[0, run[1] - run[0]],
-                    };
-                    match (self.vote_pos, self.vote_neg) {
-                        (true, true) => vote_sources::<true, true>(&sources, one, &target, plane),
-                        (true, false) => vote_sources::<true, false>(&sources, one, &target, plane),
-                        (false, true) => vote_sources::<false, true>(&sources, one, &target, plane),
-                        (false, false) => {}
-                    }
-                });
-            return;
+            }
+            out.ends.push(out.sources.len());
         }
-        self.vote_rows(planes, 0..h, 0..h, out);
+        out
+    }
+
+    /// The voting pixels of the whole image, for passes that vote them more
+    /// than once.
+    pub(crate) fn cell_rows(&self) -> Vec<CellRow> {
+        map_indices(self.h.div_ceil(CELL_ROWS), |i| self.cell_row(i))
+    }
+
+    /// Vote at `radii` (ascending) into `acc` (`w × h`, zeroed), through the
+    /// strips and cells of the module docs. `cells` are [`Self::cell_rows`];
+    /// without them every strip collects its own.
+    pub(crate) fn vote(&self, radii: &[Scalar], cells: Option<&[CellRow]>, acc: &mut [Scalar]) {
+        let (w, h) = (self.w, self.h);
+        assert_eq!(acc.len(), w * h);
+        let Some(&r_max) = radii.last() else { return };
+        let reach_rows = reach(r_max, h);
+        let per_strip = strip_cells(reach_rows);
+        let n_cells = h.div_ceil(CELL_ROWS);
+        let strips = map_indices(n_cells.div_ceil(per_strip), |s| {
+            let range = s * per_strip..((s + 1) * per_strip).min(n_cells);
+            let rows = (range.start * CELL_ROWS).saturating_sub(reach_rows)
+                ..(range.end * CELL_ROWS + reach_rows).min(h);
+            let sum = match cells {
+                Some(cells) => self.vote_strip(radii, &cells[range], rows.clone()),
+                None => {
+                    let own: Vec<CellRow> = range.map(|i| self.cell_row(i)).collect();
+                    self.vote_strip(radii, &own, rows.clone())
+                }
+            };
+            (rows, sum)
+        });
+        for_each_chunk(acc, SUM_ROWS * w, |i, dst| {
+            let dst_rows = i * SUM_ROWS..i * SUM_ROWS + dst.len() / w;
+            for (rows, sum) in &strips {
+                add_overlap(dst, dst_rows.clone(), sum, rows.clone(), w);
+            }
+        });
+    }
+
+    /// The votes of one strip over the target `rows` (all its votes reach):
+    /// every cell column votes into a window small enough to stay cached, and
+    /// the windows are added from left to right.
+    fn vote_strip(&self, radii: &[Scalar], strip: &[CellRow], rows: Range<usize>) -> Vec<Scalar> {
+        let w = self.w;
+        let reach_cols = reach(radii[radii.len() - 1], w);
+        let mut sum = vec![0.0; rows.len() * w];
+        let mut buf = Vec::new();
+        for (c, x0) in (0..w).step_by(CELL_COLS).enumerate() {
+            let cols = x0.saturating_sub(reach_cols)..(x0 + CELL_COLS + reach_cols).min(w);
+            buf.clear();
+            buf.resize(rows.len() * cols.len(), 0.0);
+            let mut window = Window {
+                rows: rows.clone(),
+                cols: cols.clone(),
+                data: &mut buf,
+            };
+            for cells in strip {
+                let sources = cells.cell(c);
+                match (self.vote_pos, self.vote_neg) {
+                    (true, true) => window.vote::<true, true>(sources, radii),
+                    (true, false) => window.vote::<true, false>(sources, radii),
+                    (false, true) => window.vote::<false, true>(sources, radii),
+                    (false, false) => {}
+                }
+            }
+            for (dst, src) in sum.chunks_mut(w).zip(buf.chunks(cols.len())) {
+                add_assign(&mut dst[cols.clone()], src);
+            }
+        }
+        sum
     }
 }
 
-#[cfg(feature = "rayon")]
-fn vote_sources<const POS: bool, const NEG: bool>(
-    sources: &[Source],
-    planes: Planes<'_>,
-    target: &Target,
-    out: &mut [Scalar],
-) {
-    if planes.radii.is_empty() {
-        return;
-    }
-    for s in sources {
-        target.scatter::<POS, NEG>(s.x as isize, s.y as isize, s.dx, s.dy, s.mag, planes, out);
-    }
-}
-
-/// Add the accumulator of one source partition, covering target rows
-/// `rows`, into rows `dst_rows` of a `w`-wide response slice `dst`.
-fn add_partition(
-    dst: &mut [Scalar],
-    dst_rows: Range<usize>,
-    part: &[Scalar],
-    rows: Range<usize>,
-    w: usize,
-) {
-    let (lo, hi) = (dst_rows.start.max(rows.start), dst_rows.end.min(rows.end));
-    if lo >= hi {
-        return;
-    }
-    let dst = &mut dst[(lo - dst_rows.start) * w..(hi - dst_rows.start) * w];
-    let src = &part[(lo - rows.start) * w..(hi - rows.start) * w];
+/// `dst += src`, element by element.
+pub(crate) fn add_assign(dst: &mut [Scalar], src: &[Scalar]) {
     for (d, &s) in dst.iter_mut().zip(src) {
         *d += s;
     }
 }
 
-/// Single-plane voting into `acc` (`w × h`, zeroed) through the fixed source
-/// partitions described in the module docs.
-fn vote_partitioned(voter: &Voter<'_>, radii: &[Scalar], acc: &mut [Scalar]) {
-    let (w, h) = (voter.w, voter.h);
-    let reach = voter.reach(radii[radii.len() - 1]);
-    let part_rows = partition_rows(reach);
-    let planes = Planes {
-        radii,
-        bounds: &[0, radii.len()],
-    };
-    let partition = |s0: usize| {
-        let src = s0..(s0 + part_rows).min(h);
-        let rows = s0.saturating_sub(reach)..(src.end + reach).min(h);
-        (src, rows)
-    };
-    if part_rows >= h {
-        // One partition: its accumulator is the response.
-        voter.vote_rows(planes, 0..h, 0..h, acc);
-        return;
-    }
-
-    #[cfg(feature = "rayon")]
-    if rayon::current_num_threads() > 1 {
-        let parts: Vec<(Range<usize>, Vec<Scalar>)> = (0..h)
-            .step_by(part_rows)
-            .collect::<Vec<_>>()
-            .into_par_iter()
-            .map(|s0| {
-                let (src, rows) = partition(s0);
-                let mut buf = vec![0.0; rows.len() * w];
-                voter.vote_rows(planes, src, rows.clone(), &mut buf);
-                (rows, buf)
-            })
-            .collect();
-        const CHUNK_ROWS: usize = 16;
-        acc.par_chunks_mut(CHUNK_ROWS * w)
-            .enumerate()
-            .for_each(|(i, dst)| {
-                let dst_rows = i * CHUNK_ROWS..i * CHUNK_ROWS + dst.len() / w;
-                for (rows, buf) in &parts {
-                    add_partition(dst, dst_rows.clone(), buf, rows.clone(), w);
-                }
-            });
-        return;
-    }
-
-    let mut buf = Vec::new();
-    for s0 in (0..h).step_by(part_rows) {
-        let (src, rows) = partition(s0);
-        buf.clear();
-        buf.resize(rows.len() * w, 0.0);
-        voter.vote_rows(planes, src, rows.clone(), &mut buf);
-        add_partition(acc, 0..h, &buf, rows, w);
+/// Add the image rows `dst_rows` and `src_rows` have in common from `src` to
+/// `dst`; both are `w` wide.
+fn add_overlap(
+    dst: &mut [Scalar],
+    dst_rows: Range<usize>,
+    src: &[Scalar],
+    src_rows: Range<usize>,
+    w: usize,
+) {
+    let (lo, hi) = (
+        dst_rows.start.max(src_rows.start),
+        dst_rows.end.min(src_rows.end),
+    );
+    if lo < hi {
+        add_assign(
+            &mut dst[(lo - dst_rows.start) * w..(hi - dst_rows.start) * w],
+            &src[(lo - src_rows.start) * w..(hi - src_rows.start) * w],
+        );
     }
 }
 
 /// Fused multi-radius magnitude-only voting pass.
 ///
 /// Votes at every configured radius into one shared accumulator (through the
-/// fixed source partitions of the module docs), then applies one Gaussian
+/// cells of the module docs), then applies one Gaussian
 /// blur with `sigma = smoothing_factor * median(radii)`.
 ///
 /// The radii are voted in ascending order. All votes of one source pixel add
@@ -441,7 +323,7 @@ pub(crate) fn fused_voting_pass(
     sorted.sort_unstable();
     let radii_f: Vec<Scalar> = sorted.iter().map(|&r| r as Scalar).collect();
     let voter = Voter::new(gradient, gradient_threshold, polarity);
-    vote_partitioned(&voter, &radii_f, accumulator.data_mut());
+    voter.vote(&radii_f, None, accumulator.data_mut());
 
     let median_radius = compute_median_radius(radii);
     let sigma = smoothing_factor * median_radius;
@@ -477,66 +359,99 @@ mod tests {
         v.iter().map(|x| x.to_bits()).collect()
     }
 
-    /// The single-band pass is exactly "vote each fixed source partition
-    /// into a full-size zeroed image, add them up in partition order" —
-    /// whatever the thread count — and within f32 rounding of one raster pass.
-    #[test]
-    fn partitioned_pass_is_the_ordered_sum_of_partitions() {
-        let (w, h) = (90, 260);
-        let grad = gradient(w, h);
-        for (radii, polarity) in [
-            (vec![3u32, 4, 5, 9, 17], Polarity::Both),
-            ((2..=40).collect::<Vec<_>>(), Polarity::Dark),
-            (vec![70, 150], Polarity::Bright),
-        ] {
-            let voter = Voter::new(&grad, 2.0, polarity);
-            let radii: Vec<Scalar> = radii.iter().map(|&r| r as Scalar).collect();
-            let planes = Planes {
-                radii: &radii,
-                bounds: &[0, radii.len()],
-            };
-            let part_rows = partition_rows(voter.reach(radii[radii.len() - 1]));
-            assert!(part_rows < h, "the test must cover several partitions");
-
-            let mut reference = vec![0.0; w * h];
-            for s0 in (0..h).step_by(part_rows) {
-                let mut full = vec![0.0; w * h];
-                voter.vote_rows(planes, s0..(s0 + part_rows).min(h), 0..h, &mut full);
-                for (r, v) in reference.iter_mut().zip(&full) {
-                    *r += v;
+    /// Every vote on its own, summed in `f64`.
+    fn reference(
+        grad: &GradientField,
+        radii: &[Scalar],
+        threshold: Scalar,
+        polarity: Polarity,
+    ) -> Vec<f64> {
+        let (w, h) = (grad.width() as i64, grad.height() as i64);
+        let mut out = vec![0.0; (w * h) as usize];
+        let signs = [
+            (polarity.votes_positive(), 1),
+            (polarity.votes_negative(), -1),
+        ];
+        for y in 0..h {
+            for x in 0..w {
+                let (gx, gy) = grad.get(x as usize, y as usize).unwrap();
+                let mag = (gx * gx + gy * gy).sqrt();
+                if mag < threshold || mag == 0.0 {
+                    continue;
+                }
+                let inv = mag.recip();
+                for &r in radii {
+                    let ox = (gx * inv * r).round() as i64;
+                    let oy = (gy * inv * r).round() as i64;
+                    for (_, sign) in signs.iter().filter(|(votes, _)| *votes) {
+                        let (px, py) = (x + sign * ox, y + sign * oy);
+                        if (0..w).contains(&px) && (0..h).contains(&py) {
+                            out[(py * w + px) as usize] += f64::from(mag);
+                        }
+                    }
                 }
             }
-            let mut got = vec![0.0; w * h];
-            vote_partitioned(&voter, &radii, &mut got);
-            assert_eq!(bits(&got), bits(&reference), "{radii:?}");
+        }
+        out
+    }
 
-            let mut raster = vec![0.0; w * h];
-            voter.vote_rows(planes, 0..h, 0..h, &mut raster);
-            let peak = raster.iter().copied().fold(0.0f32, f32::max);
-            let max_abs = raster
-                .iter()
-                .zip(&got)
-                .map(|(a, b)| (a - b).abs())
-                .fold(0.0f32, f32::max);
-            assert!(peak > 0.0 && max_abs <= 1e-5 * peak, "{max_abs} vs {peak}");
+    fn vote(
+        grad: &GradientField,
+        radii: &[Scalar],
+        threshold: Scalar,
+        polarity: Polarity,
+    ) -> Vec<Scalar> {
+        let voter = Voter::new(grad, threshold, polarity);
+        let mut out = vec![0.0; grad.width() * grad.height()];
+        voter.vote(radii, None, &mut out);
+        let mut from_cells = vec![0.0; out.len()];
+        voter.vote(radii, Some(&voter.cell_rows()), &mut from_cells);
+        assert_eq!(bits(&out), bits(&from_cells), "shared cells");
+        out
+    }
+
+    /// Images smaller than a cell up to several strips and cell columns, and
+    /// radii from 1 px to far beyond the image: every vote is counted once, at
+    /// its place.
+    #[test]
+    fn every_vote_lands_once() {
+        for (w, h) in [(90, 260), (300, 70), (128, 64), (129, 33), (40, 9)] {
+            let grad = gradient(w, h);
+            for (radii, polarity) in [
+                (vec![1u32, 3, 4, 5, 9, 17], Polarity::Both),
+                ((2..=40).collect::<Vec<_>>(), Polarity::Dark),
+                (vec![70, 150, 4000], Polarity::Bright),
+            ] {
+                let radii: Vec<Scalar> = radii.iter().map(|&r| r as Scalar).collect();
+                let want = reference(&grad, &radii, 2.0, polarity);
+                let got = vote(&grad, &radii, 2.0, polarity);
+                let peak = want.iter().copied().fold(0.0, f64::max);
+                let error = want
+                    .iter()
+                    .zip(&got)
+                    .map(|(a, &b)| (a - f64::from(b)).abs())
+                    .fold(0.0, f64::max);
+                assert!(peak > 0.0 || radii[0] > w.max(h) as Scalar, "no votes");
+                assert!(error <= 1e-5 * peak, "{w}x{h}: {error}");
+            }
         }
     }
 
-    /// An image no taller than one partition is a single raster pass.
+    #[cfg(feature = "rayon")]
     #[test]
-    fn short_image_is_one_raster_pass() {
-        let (w, h) = (120, 30);
-        let grad = gradient(w, h);
-        let radii: Vec<Scalar> = (3..=12).map(|r| r as Scalar).collect();
-        let voter = Voter::new(&grad, 1.0, Polarity::Both);
-        let mut raster = vec![0.0; w * h];
-        let planes = Planes {
-            radii: &radii,
-            bounds: &[0, radii.len()],
+    fn the_thread_count_does_not_change_a_bit() {
+        let grad = gradient(300, 260);
+        let radii: Vec<Scalar> = (3..=45).map(|r| r as Scalar).collect();
+        let with = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| bits(&vote(&grad, &radii, 1.0, Polarity::Both)))
         };
-        voter.vote_rows(planes, 0..h, 0..h, &mut raster);
-        let mut got = vec![0.0; w * h];
-        vote_partitioned(&voter, &radii, &mut got);
-        assert_eq!(bits(&got), bits(&raster));
+        let one = with(1);
+        for threads in [2, 3, 8] {
+            assert_eq!(one, with(threads), "{threads} threads");
+        }
     }
 }
