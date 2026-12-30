@@ -146,17 +146,19 @@ let config = RsdBandsConfig::new(
 let maps = rsd_response_fused_bands(&gradient, &config)?; // one per band
 ```
 
-The segment accumulators cost one image each; `scratch_budget_bytes`
-(default 256 MiB) caps them, voting the segments in groups past it, without
-changing the output.
+Voting a segment takes up to six images of scratch memory;
+`scratch_budget_bytes` (default 256 MiB) caps it, voting the segments in
+groups past it, without changing the output.
 
 ### Parallelism and determinism
 
-With the `rayon` feature the fused pass votes fixed partitions of source rows
-in parallel and the multi-band pass votes its segments in parallel. The
-partitions depend on the largest radius only, never on the thread count, and
-are summed in a fixed order, so the output is bit-identical with `rayon` on or
-off and for any number of threads.
+The fused passes vote the image cell by cell, 128 × 32 pixels at a time, into
+accumulators small enough for the processor caches; that keeps a vote about
+equally fast on a 12-megapixel image and a small one. With the `rayon` feature
+the rows of cells are voted in parallel, and so are the segments of the
+multi-band pass. The cells do not depend on the thread count and are summed in
+a fixed order, so the output is bit-identical with `rayon` on or off and for
+any number of threads.
 
 ## Reference
 

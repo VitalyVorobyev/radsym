@@ -2,15 +2,8 @@
 //!
 //! Every build must reproduce these hashes bit for bit: with and without
 //! `rayon`, with and without `unsafe-opt`, and for any rayon thread count
-//! (`RAYON_NUM_THREADS`). The fused passes vote through fixed source-row
-//! partitions summed in a fixed order, and the multi-band pass votes each
-//! radius segment in one raster pass, so neither depends on the scheduling.
-//!
-//! The `RADSYM_0_4_4` hashes are what `rsd_response_fused` returned in radsym
-//! 0.4.4 (one raster pass over all source rows). 0.5.0 sums the source-row
-//! partitions separately, which changes the `f32` rounding; a single-band
-//! `rsd_response_fused_bands` of at most 16 radii (one segment) is still one
-//! raster pass and reproduces them.
+//! (`RAYON_NUM_THREADS`). The votes are summed cell by cell in an order that
+//! depends on the image size and the radii only.
 
 use radsym::core::gradient::{GradientField, sobel_gradient};
 use radsym::propose::rsd::{
@@ -108,24 +101,15 @@ fn rsd_cases() -> Vec<(&'static str, RsdConfig)> {
     ]
 }
 
-/// `rsd_response_fused` of each case in radsym 0.4.4.
-const RADSYM_0_4_4: [(&str, u64); 5] = [
-    ("both_3_20_thr0", 0xb74ceb4ea849241f),
-    ("bright_unsorted_dup", 0x4391075b4a6f4978),
-    ("dark_2_60", 0xffba985971f5a61b),
-    ("both_wide_400", 0x05b281602fc989f1),
-    ("both_vote_only", 0x37e0bd8db57154bd),
-];
-
 #[test]
 fn rsd_fused_matches_recorded_bits() {
     let grad = gradient();
     let expected: &[(&str, u64)] = &[
-        ("both_3_20_thr0", 0x8fcd117a16a557e9),
-        ("bright_unsorted_dup", 0x1edd3de3ae60421d),
-        ("dark_2_60", 0x1742e1a270d155b2),
-        ("both_wide_400", 0xb8a5fa48187c497b),
-        ("both_vote_only", 0xb4ff1974fb6e3fae),
+        ("both_3_20_thr0", 0xea41a08dab63f143),
+        ("bright_unsorted_dup", 0x8066810af86d0061),
+        ("dark_2_60", 0x5196bccdb7b41cd0),
+        ("both_wide_400", 0x364d0fb9491910d4),
+        ("both_vote_only", 0x867ef8d6c1bbd5a1),
     ];
     let mut failures = Vec::new();
     for ((name, cfg), (ename, want)) in rsd_cases().into_iter().zip(expected) {
@@ -139,43 +123,22 @@ fn rsd_fused_matches_recorded_bits() {
     assert!(failures.is_empty(), "hash mismatch: {failures:?}");
 }
 
-/// The hash is the one of `frst_response_fused`, which 0.8.0 removed as a duplicate.
+/// One band of at most 16 radii is one segment: the bits of the fused pass.
 #[test]
-fn rsd_fused_replaces_the_fused_frst() {
+fn single_segment_band_is_the_fused_pass() {
     let grad = gradient();
-    let mut cfg = RsdConfig::default();
-    cfg.radii = (3..=24).collect();
-    cfg.gradient_threshold = 3.0;
-    cfg.polarity = Polarity::Both;
-    let got = hash(rsd_response_fused(&grad, &cfg).unwrap().response().data());
-    println!("fused {got:#018x}");
-    assert_eq!(got, 0x3b61dc85d82cfc19);
-}
-
-/// One band of at most 16 radii is one segment, voted in one raster pass:
-/// the 0.4.4 `rsd_response_fused` bits.
-#[test]
-fn single_segment_band_reproduces_radsym_0_4_4() {
-    let grad = gradient();
-    let mut checked = 0;
-    for ((name, cfg), (ename, want)) in rsd_cases().into_iter().zip(RADSYM_0_4_4) {
-        assert_eq!(name, ename);
-        let mut radii = cfg.radii.clone();
-        radii.sort_unstable();
-        radii.dedup();
-        if radii != cfg.radii || radii.len() > 16 {
-            continue; // not strictly increasing, or more than one segment
-        }
-        checked += 1;
-        let config = RsdBandsConfig::new(
-            vec![RsdBand::new(radii, cfg.smoothing_factor)],
-            cfg.gradient_threshold,
-            cfg.polarity,
-        );
-        let got = rsd_response_fused_bands(&grad, &config).unwrap();
-        assert_eq!(hash(got[0].response().data()), want, "{name}");
-    }
-    assert_eq!(checked, 2);
+    let cfg = rsd((4..=16).collect(), 2.0, Polarity::Both, 0.5);
+    let config = RsdBandsConfig::new(
+        vec![RsdBand::new(cfg.radii.clone(), cfg.smoothing_factor)],
+        cfg.gradient_threshold,
+        cfg.polarity,
+    );
+    let bands = rsd_response_fused_bands(&grad, &config).unwrap();
+    let fused = rsd_response_fused(&grad, &cfg).unwrap();
+    assert_eq!(
+        hash(bands[0].response().data()),
+        hash(fused.response().data())
+    );
 }
 
 #[test]
@@ -190,11 +153,11 @@ fn rsd_fused_bands_match_recorded_bits() {
     ];
     let mut config = RsdBandsConfig::new(bands, 3.0, Polarity::Both);
     let expected: [u64; 5] = [
-        0x0752dd3059b0ca13,
-        0x252d860eceb6e0c0,
-        0x0c5773f82954693a,
-        0x481dc36734ad02a5,
-        0xc1a503cd9410e063,
+        0x6f2eeb14c2d14362,
+        0xa008dd6ab97b0b38,
+        0xc38a3b9d0c50449f,
+        0x6cb6e2619b90f5e5,
+        0xf046b9a34ec50604,
     ];
     for budget in [usize::MAX, 1] {
         config.scratch_budget_bytes = budget;

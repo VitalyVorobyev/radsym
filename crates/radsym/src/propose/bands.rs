@@ -5,38 +5,35 @@
 //! consecutive union radii that belong to exactly the same set of bands, split
 //! further every [`MAX_SEGMENT_RADII`] radii. Every band is then the disjoint
 //! union of its segments. Every segment is voted into its own accumulator
-//! plane, one raster pass of its radii (see [`super::fused`]: sequentially all
-//! planes share one gradient pass, with `rayon` each plane is its own task —
-//! the planes are identical either way); each band's response is the sum of
-//! its segments' planes, added in ascending segment order into a zeroed image,
-//! followed by the band's own blur. The plan depends on the bands only, so the
-//! output does not depend on `rayon` or the thread count.
+//! plane ([`super::fused`]); each band's response is the sum of its segments'
+//! planes, added in ascending segment order into a zeroed image, followed by
+//! the band's own blur. The plan depends on the bands only, so the output does
+//! not depend on `rayon` or the thread count.
 //!
 //! ## Memory
 //!
-//! A segment plane costs one `f32` image. When all planes do not fit in the
-//! caller's scratch budget, the segments are processed in consecutive groups of
-//! `max(1, budget / plane_bytes)`; each group re-scans the gradient but still
-//! votes each radius once. A segment's plane does not depend on which other
-//! segments share its pass, and every band adds its segments in the same
-//! ascending order either way, so the output is bit-identical for every
-//! budget.
+//! A segment plane costs one `f32` image, and voting it up to
+//! [`MAX_STRIP_IMAGES`] more. The segments are processed in consecutive groups
+//! that fit the caller's scratch budget, at least one segment at a time. A
+//! segment's plane does not depend on its group, and every band adds its
+//! segments in the same ascending order either way, so the output is
+//! bit-identical for every budget.
 
 use crate::core::error::Result;
 use crate::core::gradient::GradientField;
 use crate::core::image_view::OwnedImage;
+use crate::core::parallel::for_each_chunk;
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 
-use super::fused::{Planes, Voter, compute_median_radius};
+use super::fused::{MAX_STRIP_IMAGES, Voter, add_assign, compute_median_radius};
 
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
 
-/// Most radii in one segment. Longer runs are split so that the per-segment
-/// tasks of the parallel pass stay balanced (one wide band would otherwise be
-/// one long task). Fixed, so the plan — and the output — does not depend on
-/// the thread count.
+/// Most radii in one segment. The windows a segment votes into are sized by its
+/// largest radius, so splitting a long run lets its small radii vote into small
+/// windows.
 pub(crate) const MAX_SEGMENT_RADII: usize = 16;
 
 /// The segments of a set of bands.
@@ -115,32 +112,24 @@ pub(crate) fn fused_bands_pass(
 
     let radii_f: Vec<Scalar> = plan.radii.iter().map(|&r| r as Scalar).collect();
     let plane_bytes = w * h * core::mem::size_of::<Scalar>();
-    let group = (scratch_budget_bytes / plane_bytes).clamp(1, segments);
+    let planes_in_budget = scratch_budget_bytes / plane_bytes;
+    let group = (planes_in_budget / (1 + MAX_STRIP_IMAGES)).clamp(1, segments);
     let voter = Voter::new(gradient, gradient_threshold, polarity);
+    let cells = voter.cell_rows();
     let mut scratch: Vec<Scalar> = Vec::new();
 
     for g0 in (0..segments).step_by(group) {
         let g1 = (g0 + group).min(segments);
-        let planes = g1 - g0;
-        let base = plan.bounds[g0];
-        let bounds: Vec<usize> = plan.bounds[g0..=g1].iter().map(|b| b - base).collect();
         scratch.clear();
-        scratch.resize(planes * w * h, 0.0);
-        voter.vote_planes(
-            Planes {
-                radii: &radii_f[base..plan.bounds[g1]],
-                bounds: &bounds,
-            },
-            &mut scratch,
-        );
+        scratch.resize((g1 - g0) * w * h, 0.0);
+        for_each_chunk(&mut scratch, w * h, |i, plane| {
+            let run = plan.bounds[g0 + i]..plan.bounds[g0 + i + 1];
+            voter.vote(&radii_f[run], Some(&cells), plane);
+        });
 
         let fold = |(out, segs): (&mut OwnedImage<Scalar>, &Vec<usize>)| {
-            let out = out.data_mut();
             for &s in segs.iter().filter(|&&s| (g0..g1).contains(&s)) {
-                let plane = &scratch[(s - g0) * w * h..][..w * h];
-                for (d, &v) in out.iter_mut().zip(plane) {
-                    *d += v;
-                }
+                add_assign(out.data_mut(), &scratch[(s - g0) * w * h..][..w * h]);
             }
         };
         #[cfg(feature = "rayon")]
@@ -154,16 +143,22 @@ pub(crate) fn fused_bands_pass(
     }
     drop(scratch);
 
-    let blur = |(out, &(radii, smoothing_factor)): (&mut OwnedImage<Scalar>, &(&[u32], Scalar))| {
-        let sigma = smoothing_factor * compute_median_radius(radii);
-        if sigma > 0.5 {
-            crate::core::blur::gaussian_blur_inplace(out, sigma);
-        }
-    };
-    #[cfg(feature = "rayon")]
-    outs.par_iter_mut().zip(bands.par_iter()).for_each(blur);
-    #[cfg(not(feature = "rayon"))]
-    outs.iter_mut().zip(bands.iter()).for_each(blur);
+    // Every blur allocates one image of scratch.
+    for (outs, bands) in outs
+        .chunks_mut(planes_in_budget.max(1))
+        .zip(bands.chunks(planes_in_budget.max(1)))
+    {
+        let blur = |(out, &(radii, factor)): (&mut OwnedImage<Scalar>, &(&[u32], Scalar))| {
+            let sigma = factor * compute_median_radius(radii);
+            if sigma > 0.5 {
+                crate::core::blur::gaussian_blur_inplace(out, sigma);
+            }
+        };
+        #[cfg(feature = "rayon")]
+        outs.par_iter_mut().zip(bands.par_iter()).for_each(blur);
+        #[cfg(not(feature = "rayon"))]
+        outs.iter_mut().zip(bands.iter()).for_each(blur);
+    }
 
     Ok(outs)
 }
@@ -343,43 +338,6 @@ mod tests {
             if bands.iter().all(|b| b.windows(2).all(|p| p[1] == p[0] + 1)) {
                 let splits = plan.radii.len() / MAX_SEGMENT_RADII;
                 assert!(plan.segment_count() <= 2 * bands.len() + splits);
-            }
-        }
-    }
-
-    // ---- voting ---------------------------------------------------------
-
-    /// Voting all planes in one pass equals voting each plane on its own.
-    #[test]
-    fn planes_do_not_depend_on_grouping() {
-        let (w, h) = (97, 83);
-        let grad = scene(w, h);
-        let radii: Vec<Scalar> = [2u32, 3, 5, 6, 9, 14, 20, 33, 60, 120]
-            .iter()
-            .map(|&r| r as Scalar)
-            .collect();
-        let bounds = [0, 2, 3, 3, 7, radii.len()];
-        let planes = Planes {
-            radii: &radii,
-            bounds: &bounds,
-        };
-        for polarity in [Polarity::Bright, Polarity::Dark, Polarity::Both] {
-            let voter = Voter::new(&grad, 3.0, polarity);
-            let mut together = vec![0.0; planes.count() * w * h];
-            voter.vote_planes(planes, &mut together);
-            assert!(together.iter().any(|&v| v > 0.0));
-            for (p, run) in bounds.windows(2).enumerate() {
-                let one = Planes {
-                    radii: &radii[run[0]..run[1]],
-                    bounds: &[0, run[1] - run[0]],
-                };
-                let mut alone = vec![0.0; w * h];
-                voter.vote_rows(one, 0..h, 0..h, &mut alone);
-                assert_eq!(
-                    bits(&alone),
-                    bits(&together[p * w * h..][..w * h]),
-                    "plane {p} {polarity:?}"
-                );
             }
         }
     }

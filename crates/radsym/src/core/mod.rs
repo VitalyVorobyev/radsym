@@ -14,6 +14,7 @@ pub mod image_view;
 #[cfg(feature = "image-io")]
 pub mod io;
 pub mod nms;
+pub(crate) mod parallel;
 pub mod polarity;
 pub mod pyramid;
 pub mod scalar;

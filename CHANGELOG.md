@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-30
+
+Faster voting, above all on large images. On a 4096×3000 image (Apple M4 Pro, 12
+threads, `unsafe-opt`), 0.8.1 against 0.9.0:
+
+| | 0.8.1 | 0.9.0 |
+|---|---:|---:|
+| `rsd_response_fused`, radii 6–20 | 69 ms | 32 ms |
+| `rsd_response_fused`, radii 4–110 | 321 ms | 99 ms |
+| `rsd_response_fused_bands`, 7 bands | 1279 ms | 267 ms |
+| `scharr_gradient` | 10.2 ms | 1.7 ms |
+| `extract_proposals` | 8.2 ms | 1.1 ms |
+
+On one thread the fused passes are 2–4 times as fast at that size and 1.1–1.3 times
+at 720×540.
+
+### Migration
+
+- **nalgebra 0.35.** `PixelCoord` is `nalgebra::Point2<f32>`, so code that passes its
+  own nalgebra points needs nalgebra 0.35 too.
+- **`SourcePixel` requires `Sync`.** Every plain pixel type already is.
+
+### Changed
+
+- `rsd_response_fused` and `rsd_response_fused_bands` add up the votes in another
+  order. Responses change by `f32` rounding (about 1e-6 of the peak), so a peak may
+  move between two equal neighbours.
+- With `rayon`, the gradients, `GradientField::max_magnitude` and non-maximum
+  suppression also use several threads. Their results are the same.
+- `RsdBandsConfig::scratch_budget_bytes` now counts all the scratch images of the
+  voting and of the final blur, not only one per radius segment.
+
 ### Fixed
 
 - Python: the Linux wheels since 0.7.1, and installs from the source package, had no
