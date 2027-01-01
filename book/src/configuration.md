@@ -31,7 +31,7 @@ let config = DetectCirclesConfig::for_radii([9, 10, 11])
 | `radii` | `Vec<u32>` | `[3, 5, 7, 9, 11]` | Candidate FRST voting radii (pixels). Source of truth for the radii the pipeline votes over |
 | `polarity` | `Polarity` | `Both` | Which polarity to detect |
 | `radius_hint` | `f32` | `10.0` | Radius used when the image gives a proposal no radius of its own |
-| `proposer` | `Proposer` | `Frst` | Voting algorithm: `Frst`, `Rsd`, `RsdFused` |
+| `proposer` | `Proposer` | `Frst` | Voting algorithm: `Frst` or `RsdFused`; see [FRST or RSD?](algorithms/rsd.md#frst-or-rsd) |
 | `min_score` | `f32` | `0.5` | Minimum support score, roughly the visible fraction of the circle |
 | `gradient_operator` | `GradientOperator` | `Sobel` | Gradient operator for the pipeline |
 | `advanced` | `DetectCirclesAdvanced` | (see below) | Advanced per-stage configuration |
@@ -46,9 +46,13 @@ top-level fields.
 
 ### DetectEllipsesConfig
 
-The config of `detect_ellipses`: a `DetectCirclesConfig` as `search`, whose radii
-are mean radii, and an `EllipseRefineConfig` as `refinement`. Convert with
-`DetectEllipsesConfig::from(search)`.
+The config of `detect_ellipses`. Create it with `DetectEllipsesConfig::from(search)`.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `search` | `DetectCirclesConfig` | (see above) | Its `radii` are mean radii. Without `tilts`, let them start at the smallest semi-minor axis |
+| `refinement` | `EllipseRefineConfig` | (see below) | Largest axis ratio, and the edge search for blurred edges |
+| `tilts` | `Vec<Tilt>` | `[]` | Tilts to vote for, one vote each; for [dense patterns](algorithms/tilted-circles.md#tilted-votes). Needs `RsdFused` |
 
 ## Proposal stage
 
@@ -69,7 +73,7 @@ are mean radii, and an `EllipseRefineConfig` as `refinement`. Convert with
 | `radii` | `Vec<u32>` | `[3, 5, 7, 9, 11]` | Discrete radii to test (pixels) |
 | `gradient_threshold` | `f32` | `0.0` | Minimum gradient magnitude for voting |
 | `polarity` | `Polarity` | `Both` | Target polarity |
-| `smoothing_factor` | `f32` | `0.5` | Gaussian sigma = factor * radius |
+| `smoothing_factor` | `f32` | `0.5` | Gaussian sigma = factor * median radius |
 
 ### NmsConfig
 
@@ -146,8 +150,8 @@ Stable fields:
 |-------|------|---------|-------------|
 | `max_iterations` | `usize` | `5` | Maximum refinement iterations |
 | `convergence_tol` | `f32` | `0.1` | Convergence threshold (pixels) |
-| `max_center_shift_fraction` | `f32` | `0.4` | Max center shift / seed radius |
-| `max_axis_ratio` | `f32` | `2.5` | Maximum allowed a/b ratio |
+| `max_center_shift_fraction` | `f32` | `0.4` | Max center shift / seed radius; `detect_ellipses` accepts any ellipse around its proposal |
+| `max_axis_ratio` | `f32` | `3.0` | Maximum allowed a/b ratio |
 | `advanced` | `EllipseRefineAdvanced` | (see below) | Advanced edge-acquisition and sampling knobs |
 
 `EllipseRefineAdvanced` fields:
@@ -216,5 +220,7 @@ Raise `gradient_threshold`, use fewer radii, or enable the `rayon` feature. Set
 
 **Strong perspective distortion:**
 Use the homography-aware path (HomographyEllipseRefineConfig) when a
-calibrated homography is available. Otherwise use `detect_ellipses`, and increase
-`max_axis_ratio` in EllipseRefineConfig for circles tilted by more than 65°.
+calibrated homography is available. Otherwise use `detect_ellipses`. Beyond a tilt of 66°, set
+`proposer` to `RsdFused`, and beyond 70° also increase `max_axis_ratio` in EllipseRefineConfig; rectangles then pass more often, which a
+higher `min_score` prevents. For dense
+patterns beyond 60°, set `tilts`.

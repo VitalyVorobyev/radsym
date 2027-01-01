@@ -739,7 +739,7 @@ impl PyRadialCenterConfig {
 ///         over ``frst.radii`` when set; otherwise the radii of ``frst`` (or the
 ///         defaults) are used. Keyword-only. Default: ``None``.
 ///     proposer: Voting algorithm — ``"frst"`` or the several times faster ``"rsd_fused"``,
-///         which needs more proposals in strong noise. Keyword-only. Default: ``"frst"``.
+///         as good when the sizes are known roughly. Keyword-only. Default: ``"frst"``.
 #[pyclass(name = "DetectCirclesConfig")]
 #[derive(Clone)]
 pub struct PyDetectCirclesConfig {

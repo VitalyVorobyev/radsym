@@ -36,8 +36,8 @@ pub enum Proposer {
     /// [`frst_response`]: the most selective, and the default.
     #[default]
     Frst,
-    /// [`rsd_response_fused`](crate::rsd_response_fused): several times faster. Needs
-    /// more proposals to reach all targets in strong noise; ignores
+    /// [`rsd_response_fused`](crate::rsd_response_fused): several times faster, and as
+    /// good when the sizes are known within a factor of about three. Ignores
     /// [`alpha`](FrstTuning::alpha).
     RsdFused,
 }

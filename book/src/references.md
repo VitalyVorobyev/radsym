@@ -21,3 +21,9 @@
 10. Bouma, H., Vilanova, A., van Vliet, L.J., Gerritsen, F.A. "Correction for the dislocation of curved surfaces caused by the PSF in 2D and 3D CT images." *IEEE Transactions on Pattern Analysis and Machine Intelligence* **27**(9), 1501--1507 (2005). doi:[10.1109/TPAMI.2005.174](https://doi.org/10.1109/TPAMI.2005.174)
 
 11. Newey, W.K. and West, K.D. "A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix." *Econometrica* **55**(3), 703--708 (1987). doi:[10.2307/1913610](https://doi.org/10.2307/1913610)
+
+12. Latour, P. and Van Droogenbroeck, M. "Dual approaches for elliptic Hough transform: eccentricity/orientation vs center based." *Discrete Geometry for Computer Imagery (DGCI)*, LNCS 11414 (2019). [Author's copy](https://orbi.uliege.be/bitstream/2268/231074/1/Latour2019Dual_postprint.pdf)
+
+13. Ouellet, J.-N. and Hébert, P. "Precise ellipse estimation without contour point extraction." *Machine Vision and Applications* **21**, 59--67 (2009). doi:[10.1007/s00138-008-0141-3](https://doi.org/10.1007/s00138-008-0141-3)
+
+14. Jia, Q., Fan, X., Luo, Z., Song, L., Qiu, T. "A fast ellipse detector using projective invariant pruning." *IEEE Transactions on Image Processing* **26**(8) (2017). [arXiv:1608.07470](https://arxiv.org/abs/1608.07470)

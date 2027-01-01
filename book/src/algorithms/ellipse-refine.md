@@ -2,12 +2,14 @@
 
 ## Problem
 
-After the proposal and scoring stages, the best circle hypotheses may not
-accurately describe the true feature boundary -- perspective distortion,
-lens aberration, or an intrinsically elliptical target all produce
-non-circular edges. Ellipse refinement upgrades a circle seed into a
+Perspective, lens distortion and elliptical targets all produce edges that are not
+circles. `refine_ellipse` turns a rough circle or ellipse of about the right size into a
 five-parameter ellipse (center $c_x, c_y$; semi-axes $a, b$; orientation
 $\theta$) by alternating between edge detection and robust fitting.
+
+`detect_ellipses` uses it for strongly blurred edges only. It first fits an ellipse
+[to the gradient directions](tilted-circles.md#fitting-the-ellipse), which needs no start
+size and copes with more tilt.
 
 ![Tilted discs detected as circles and as ellipses](../img/ellipses.png)
 
@@ -84,7 +86,7 @@ and $\theta = 0$), the refiner executes up to `max_iterations` rounds:
 3. **Guard constraints.** After each update the candidate ellipse is checked:
    - Semi-minor axis must be at least $0.55 \times r_{\text{seed}}$.
    - Semi-major axis must be at most $1.6 \times r_{\text{seed}}$.
-   - Axis ratio $a/b$ must not exceed `max_axis_ratio` (default 2.5).
+   - Axis ratio $a/b$ must not exceed `max_axis_ratio` (default 3).
    - Center shift from the original seed must be within
      `max_center_shift_fraction` $\times\, r_{\text{seed}}$ (default 0.4).
    - The ellipse must remain within image bounds.
@@ -120,7 +122,7 @@ pub struct EllipseRefineConfig {
     pub max_iterations: usize,           // 5
     pub convergence_tol: f32,            // 0.1
     pub max_center_shift_fraction: f32,  // 0.4
-    pub max_axis_ratio: f32,             // 2.5
+    pub max_axis_ratio: f32,             // 3.0
     pub advanced: EllipseRefineAdvanced,
 }
 
