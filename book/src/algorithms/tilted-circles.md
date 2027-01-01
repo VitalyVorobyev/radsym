@@ -27,8 +27,10 @@ in its middle.
 
 radsym blurs by half the radius. That keeps the peak near the center down to an axis ratio of
 about 0.6. Beyond, and for the larger ones of targets voted for together, it may split into
-several around the center. This does no harm as long as one of them lies inside the ellipse, because
-the fit below finds the center itself.
+several around the center. For a separate target this does no harm as long as one of them lies inside
+the ellipse, because the fit below finds the center itself. In a dense pattern the peak has to be closer:
+at axis ratios of 0.5 and 0.34, no fit succeeded from a point 0.8 semi-major axes along the major axis, and
+at 0.34 up to half of them failed from 0.4.
 
 Two conditions:
 
@@ -115,14 +117,14 @@ levels, `min_score` is 0.7, and `max_axis_ratio` is 4 for RSD.
 
 | targets | voting | 1 | 0.8 | 0.6 | 0.5 | 0.4 | 0.35 | 0.3 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| separate | FRST | 1.00 | 1.00 | 1.00 | 0.99 | 0.98 | 0.95 | 0.00 |
+| separate | FRST | 1.00 | 1.00 | 1.00 | 0.99 | 0.98 | 0.96 | 0.00 |
 | separate | RSD | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | separate | RSD, 7 tilts | 0.99 | 0.99 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | concentric | FRST | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.06 |
 | concentric | RSD | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | concentric | RSD, 7 tilts | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
-| dense | FRST | 1.00 | 1.00 | 1.00 | 1.00 | 0.87 | 0.21 | 0.02 |
-| dense | RSD | 1.00 | 1.00 | 1.00 | 1.00 | 0.99 | 0.02 | 0.01 |
+| dense | FRST | 1.00 | 1.00 | 1.00 | 1.00 | 0.90 | 0.23 | 0.02 |
+| dense | RSD | 1.00 | 1.00 | 1.00 | 1.00 | 0.99 | 0.02 | 0.02 |
 | dense | RSD, 7 tilts | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 
 *Separate* targets are discs of 10 to 30 px among rectangles, *concentric* ones have three edges

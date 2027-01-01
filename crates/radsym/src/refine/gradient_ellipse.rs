@@ -23,6 +23,15 @@
 //! sorted by distance, and the sums of the normal equations run outwards. Every
 //! start is then repeated on the pixels near its own outline, which drops
 //! neighbors, clutter and other edges of the same target.
+//!
+//! # Limits
+//!
+//! The fit takes the positions `p` as exact, but the pixels of an edge lie up to its
+//! width off the outline. The resulting bias cancels around a whole outline and not on
+//! an arc. A circle of radius 30 cut off at its center comes out 4.5 px off without any
+//! noise; an ellipse of 30 by 10.5 px cut off halfway from its center to the tip, 3.6 px,
+//! and 11 px with noise of 4 gray levels. The result does not show this, so a caller has
+//! to check how much of the outline lies on an edge.
 
 use nalgebra::{SMatrix, SVector};
 

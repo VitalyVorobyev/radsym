@@ -42,21 +42,21 @@ with `min_score` 0.7):
 
 | targets | voting | 1 | 0.8 | 0.6 | 0.5 | 0.4 | 0.35 | 0.3 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| separate | FRST | 1.00 | 1.00 | 1.00 | 0.99 | 0.98 | 0.95 | 0.00 |
+| separate | FRST | 1.00 | 1.00 | 1.00 | 0.99 | 0.98 | 0.96 | 0.00 |
 | separate | fused | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.00 |
 | separate | fused, limit 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | separate | 7 tilts, limit 4 | 0.99 | 0.99 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
-| wide | FRST | 1.00 | 1.00 | 1.00 | 0.98 | 0.98 | 0.91 | 0.00 |
-| wide | fused | 1.00 | 1.00 | 1.00 | 1.00 | 0.98 | 0.96 | 0.00 |
-| wide | fused, limit 4 | 1.00 | 1.00 | 1.00 | 1.00 | 0.98 | 0.96 | 0.96 |
+| wide | FRST | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.91 | 0.00 |
+| wide | fused | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.96 | 0.00 |
+| wide | fused, limit 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.96 | 0.96 |
 | wide | 7 tilts, limit 4 | 0.98 | 0.98 | 1.00 | 1.00 | 1.00 | 0.96 | 0.96 |
 | concentric | FRST | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.06 |
 | concentric | fused | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.09 |
 | concentric | fused, limit 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 | concentric | 7 tilts, limit 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
-| board | FRST | 1.00 | 1.00 | 1.00 | 1.00 | 0.87 | 0.21 | 0.02 |
+| board | FRST | 1.00 | 1.00 | 1.00 | 1.00 | 0.90 | 0.23 | 0.02 |
 | board | fused | 1.00 | 1.00 | 1.00 | 1.00 | 0.99 | 0.02 | 0.00 |
-| board | fused, limit 4 | 1.00 | 1.00 | 1.00 | 1.00 | 0.99 | 0.02 | 0.01 |
+| board | fused, limit 4 | 1.00 | 1.00 | 1.00 | 1.00 | 0.99 | 0.02 | 0.02 |
 | board | 7 tilts, limit 4 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
 
 - *Separate* and *wide* are discs of 10–30 and 8–80 px among rectangles, *concentric* three edges around one center, *board* a
@@ -72,7 +72,9 @@ with `min_score` 0.7):
 
 What was tried and dropped: starting `refine_ellipse` from circles of several radii (lost 30–45% of *concentric* at ratio 0.5 and
 nearly all at 0.4); a search along the normals for blurred edges (recovered only part of the blurred rings); tilted
-votes by default (finds fewer circles in clutter, and costs a pass per tilt).
+votes by default (finds fewer circles in clutter, and costs a pass per tilt); dividing the weights of the direction fit by
+`nᵀMn`, because its residual grows with the distance from the center to the tangent (in 4320 fits to tilted coded rings in a
+lattice the median axis errors changed by less than 0.01 px, and wrong outlines rose from 169 to 221).
 
 ## Measuring
 
