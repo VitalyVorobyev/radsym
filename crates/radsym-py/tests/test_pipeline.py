@@ -92,7 +92,7 @@ def test_rsd_pipeline():
     gradient = radsym.sobel_gradient(image)
 
     config = radsym.RsdConfig(radii=[9, 10, 11])
-    response = radsym.rsd_response(gradient, config)
+    response = radsym.rsd_response_fused(gradient, config)
     assert isinstance(response, radsym.ResponseMap)
 
     proposals = radsym.extract_proposals(response)

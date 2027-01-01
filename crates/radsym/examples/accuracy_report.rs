@@ -2,7 +2,7 @@
 //!
 //! Renders discs, ellipses and discs seen through a homography at random
 //! subpixel positions, refines each from a wrong start, and prints Markdown
-//! tables of the errors. `book/src/accuracy.md` holds the output.
+//! tables of the errors.
 //!
 //! ```sh
 //! cargo run --release -p radsym --example accuracy_report

@@ -19,7 +19,6 @@ out of the box; its only dependencies are `nalgebra`, `thiserror` and
 |------|-----------------|
 | `rayon` | Voting, and in `detect_circles` and `detect_ellipses` also refinement and scoring, on several threads; output identical to the sequential build |
 | `image-io` | `load_grayscale` file I/O and `save_diagnostic` export via the `image` crate |
-| `affine` | Experimental affine-aware extensions (GFRS, Ni et al. CVPR 2012) |
 | `serde` | `Serialize` / `Deserialize` derives on all config and result types |
 | `schemars` | `JsonSchema` for the detection config types (implies `serde`); schema in `schemas/detect_circles_config.json` |
 | `unsafe-opt` | Unchecked-indexing fast paths in the voting hot loops (RSD/FRST scatter); identical output to the safe build |

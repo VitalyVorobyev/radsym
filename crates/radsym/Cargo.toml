@@ -43,7 +43,6 @@ jsonschema = { version = "0.58", default-features = false }
 default = []
 rayon = ["dep:rayon", "box-image-pyramid/rayon", "box-image-pyramid/par_pyramid"]
 image-io = ["dep:image"]
-affine = []
 serde = ["dep:serde", "nalgebra/serde-serialize"]
 # Derives `schemars::JsonSchema` on the detection config types. Implies `serde`:
 # the schema describes the serde JSON shape, so it is meaningless without it.

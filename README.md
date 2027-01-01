@@ -118,7 +118,7 @@ if let Some(best) = proposals.first() {
 }
 ```
 
-The fused, magnitude-only proposal variant is `rsd_response_fused`. Most config and result structs are `#[non_exhaustive]`,
+The faster, magnitude-only voting is `rsd_response_fused`. Most config and result structs are `#[non_exhaustive]`,
 so construct them via `Config::default()` plus field assignment rather than
 struct literals.
 
@@ -127,11 +127,10 @@ struct literals.
 | Module | Purpose |
 |--------|---------|
 | `core` | Types, image views, geometry, gradient, NMS, pyramids |
-| `propose` | Center voting: FRST (Loy & Zelinsky 2002), RSD (Barnes et al. 2008) |
+| `propose` | Center voting: FRST (Loy & Zelinsky 2002), RSD (Barnes et al. 2008), RSD for tilted circles (Ni et al. 2012) |
 | `support` | Support scoring |
 | `refine` | Parthasarathy radial center (2012), iterative circle/ellipse fit |
 | `diagnostics` | Heatmap rendering, shape overlays, detection diagnostics |
-| `affine` | GFRS elliptical voting (Ni et al. 2012) -- feature-gated |
 
 The crate root re-exports the common propose-refine-score contract. Low-level
 helpers stay under their module paths: pyramids under `core::pyramid`,
@@ -146,7 +145,6 @@ All features are opt-in.
 |---------|----------------|
 | `rayon` | Voting, and in `detect_circles` and `detect_ellipses` also refinement and scoring, on several threads; output identical to the sequential build |
 | `image-io` | PNG/JPEG image loading via the `image` crate |
-| `affine` | Experimental affine-aware extensions (GFRS) |
 | `serde` | Serialization for configs and results |
 | `schemars` | `JsonSchema` for the detection config types (implies `serde`); schema in `schemas/detect_circles_config.json` |
 | `unsafe-opt` | Unchecked-indexing fast paths in the voting hot loops (RSD/FRST scatter); identical output to the safe build |
@@ -159,8 +157,9 @@ All features are opt-in.
   `min_score` (default 0.5) to keep them.
 - **A square scores 0.6 to 0.7 as a circle.** Raise `min_score` if the image has
   compact shapes that are not round.
-- **Tilted circles are ellipses.** Use `detect_ellipses` for them. It is reliable up
-  to an axis ratio of about 2.2.
+- **Tilted circles are ellipses.** Use `detect_ellipses` for them. It finds separate
+  circles tilted by up to 66°, or 70° with `RsdFused`. Dense patterns beyond 60° also need `tilts`; see
+  [circles seen at an angle](https://vitalyvorobyev.github.io/radsym/book/algorithms/tilted-circles.html).
 - **`gradient_threshold` is in input units**, so it depends on bit depth.
 - **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the
   simplest way to speed up detection.
@@ -180,7 +179,7 @@ See the [roadmap](docs/ROADMAP.md) for what is planned.
 | FRST | Loy, G. & Zelinsky, A. *Fast Radial Symmetry for Detecting Points of Interest.* IEEE TPAMI 25(8), 2003 |
 | RSD | Barnes, N., Zelinsky, A., Fletcher, L.S. *Real-time speed sign detection using the radial symmetry detector.* IEEE T-ITS 9(2), 2008 |
 | Radial center | Parthasarathy, R. *Rapid, accurate particle tracking by calculation of radial symmetry centers.* Nature Methods 9, 2012 |
-| GFRS | Ni, K., Singh, M., Bahlmann, C. *Fast Radial Symmetry Detection Under Affine Transformations.* CVPR, 2012 |
+| Tilted votes | Ni, K., Singh, M., Bahlmann, C. *Fast Radial Symmetry Detection Under Affine Transformations.* CVPR, 2012 |
 | Gradient thinning (`core::gradient::thin_gradient`) | Canny, J. *A Computational Approach to Edge Detection.* IEEE TPAMI 8(6), 1986 |
 
 ## License

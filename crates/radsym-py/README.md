@@ -37,8 +37,7 @@ maturin develop --release --manifest-path crates/radsym-py/Cargo.toml
 ## What it exposes
 
 - Sobel gradient computation
-- FRST and RSD proposal generation, including the fused single-pass variant
-  `rsd_response_fused`
+- FRST and RSD proposal generation, also for tilted circles
 - proposal extraction and homography-aware reranking
 - circle and ellipse support scoring
 - circle, ellipse, and radial-center refinement

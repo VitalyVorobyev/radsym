@@ -18,7 +18,7 @@ you can skip, repeat or replace it.
 | Stage | Input | Output |
 |---|---|---|
 | `compute_gradient` | `ImageView<u8, u16 or f32>` | `GradientField` |
-| `frst_response`, `rsd_response` | `GradientField` | `ResponseMap` |
+| `frst_response`, `rsd_response_fused` | `GradientField` | `ResponseMap` |
 | `extract_proposals` | `ResponseMap` | `Vec<Proposal>` |
 | `refine_circle`, `refine_ellipse` | `GradientField` and a hypothesis | `RefinementResult` |
 | `score_circle_support`, `score_ellipse_support` | `GradientField` and a hypothesis | `SupportScore` |
@@ -28,8 +28,8 @@ you can skip, repeat or replace it.
 Every pixel votes at a distance of one candidate radius along its gradient, where
 the center would be if the pixel lay on a circle of that radius. Peaks of the vote
 map are the proposals. [FRST](algorithms/frst.md) also rewards votes that agree in
-direction; [RSD](algorithms/rsd.md) counts magnitude only. The `proposer` field
-selects the algorithm.
+direction; [RSD](algorithms/rsd.md) counts magnitude only and is several times faster. The
+`proposer` field selects the algorithm.
 
 `detect_circles` then gives each proposal a radius: that of the strongest circular
 edge around it, within the range of the candidate radii.
@@ -44,8 +44,9 @@ along rays and fits them.
 The result carries a `RefinementStatus`. `detect_circles` drops proposals that end
 as `Degenerate` (no circular edge) or `OutOfBounds` (drifted too far).
 
-`detect_ellipses` differs in this stage only: it refines, and then scores, ellipses.
-It finds circles tilted by up to about 65°.
+`detect_ellipses` differs in this stage only: it fits, and then scores, ellipses. It finds
+separate circles tilted by up to 66° (70° with `RsdFused`), and dense patterns too if it votes for tilted circles;
+see [circles seen at an angle](algorithms/tilted-circles.md).
 
 ## 3. Score
 

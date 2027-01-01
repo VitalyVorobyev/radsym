@@ -55,14 +55,14 @@ const VAL_FMT = {
 };
 
 const DEFAULTS = {
-  shape: 'circle', maxAxisRatio: 2.5,
+  shape: 'circle', maxAxisRatio: 3,
   algorithm: 'frst', radii: '9,11,13,15,17', polarity: 'both', minScore: 0.5, gradientOperator: 'sobel',
   radiusHint: 10, alpha: 2, gradientThreshold: 0, smoothingFactor: 0.5, nmsRadius: 5, nmsThreshold: 0,
   maxDetections: 1000, numAngular: 64, annulusMargin: 0.3, minSamples: 8,
   maxIterations: 10, convergenceTol: 0.1, maxCenterDrift: 0.5,
 };
 
-const ALGO_LABEL = { frst: 'FRST', rsd: 'RSD', rsd_fused: 'RSD · fused' };
+const ALGO_LABEL = { frst: 'FRST', rsd_fused: 'RSD' };
 const STATUS_LABEL = ['Converged', 'Max iterations'];
 const STATUS_COLOR = ['#3ddc84', '#f2a93d'];
 

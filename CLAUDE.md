@@ -15,10 +15,9 @@ Its most demanding user is `ringgrid` (`~/vision/ringgrid`, same owner), through
 - **`tests/fused_golden.rs` pins the fused response by hash.** A changed hash moves ringgrid's detections: bump the
   minor version, say so in the changelog, and run ringgrid's gate against the new code.
 - **`f32` for pixels and in the public API**; `f64` only inside a solver.
-- **Layers:** `core` depends on nothing here; `propose` and `support` on `core`; `refine` on `core` and `support`; `affine`
-  on `core` and `propose`; `diagnostics` and `pipeline` on anything.
-- **No heavy dependencies**, no OpenCV. The default build has no optional dependency; each capability is a feature. `affine`
-  is experimental and may break in a minor release.
+- **Layers:** `core` depends on nothing here; `propose` and `support` on `core`; `refine` on `core` and `support`;
+  `diagnostics` and `pipeline` on anything.
+- **No heavy dependencies**, no OpenCV. The default build has no optional dependency; each capability is a feature.
 - Every public item has rustdoc. An algorithm names its paper there and in `book/src/references.md`.
 - **Claims need evidence**: a failing test before a fix, a criterion run on an idle machine before and after a speedup.
   Test and publish numbers on scenes with ground truth, at a scale the detector can find.

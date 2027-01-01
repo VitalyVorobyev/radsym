@@ -24,7 +24,8 @@ for found in radsym.detect_circles(image, config):
     print(f"({x:.2f}, {y:.2f}) r={found.hypothesis.radius:.2f} score={found.score:.2f}")
 ```
 
-`detect_ellipses` takes the same config and optionally an `EllipseRefineConfig`. The
+`detect_ellipses` takes the same config, and optionally an `EllipseRefineConfig` and a list
+of `Tilt`s for [dense tilted patterns](algorithms/tilted-circles.md#tilted-votes). The
 single stages have the names they have in Rust, and type stubs come with the package.
 The heavy functions release the GIL.
 
@@ -54,6 +55,7 @@ for (let i = 0; i < found.length; i += 4) {
 }
 ```
 
-Results are flat `Float32Array`s. The
+`set_ellipse_config_json` sets the `tilts` of `detect_ellipses`. Results are flat
+`Float32Array`s. The
 [package README](https://www.npmjs.com/package/@vitavision/radsym) lists the columns of
 each method and describes the JSON configuration and its schema.

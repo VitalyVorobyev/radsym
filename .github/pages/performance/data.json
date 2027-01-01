@@ -96,7 +96,7 @@
     }
   ],
   "throughput": {
-    "desc": "Voting-backend throughput on synthetic disks (radii [5,7,9,11,13], gradient precomputed, single-thread). FRST keeps the orientation+alpha term; RSD and fused RSD drop work for speed. detect_circles uses FRST by default.",
+    "desc": "Voting-backend throughput on synthetic disks (radii [5,7,9,11,13], gradient precomputed, single-thread). FRST keeps the orientation+alpha term; fused RSD drops it, and votes all radii at once, for speed. detect_circles uses FRST by default.",
     "rows": [
       {
         "algo": "frst",
@@ -104,13 +104,6 @@
         "size": 256,
         "ms": 0.851,
         "melems_per_s": 77.0
-      },
-      {
-        "algo": "rsd",
-        "variant": "unfused",
-        "size": 256,
-        "ms": 0.792,
-        "melems_per_s": 82.7
       },
       {
         "algo": "rsd",
@@ -128,13 +121,6 @@
       },
       {
         "algo": "rsd",
-        "variant": "unfused",
-        "size": 512,
-        "ms": 3.051,
-        "melems_per_s": 85.9
-      },
-      {
-        "algo": "rsd",
         "variant": "fused",
         "size": 512,
         "ms": 0.659,
@@ -146,13 +132,6 @@
         "size": 1024,
         "ms": 20.792,
         "melems_per_s": 50.4
-      },
-      {
-        "algo": "rsd",
-        "variant": "unfused",
-        "size": 1024,
-        "ms": 19.873,
-        "melems_per_s": 52.8
       },
       {
         "algo": "rsd",

@@ -82,13 +82,14 @@ fn detection_config_checks_every_stage() {
         radius_hint = 0.0, min_score = NAN, min_score = 1.5, advanced.frst.alpha = NAN,
         advanced.nms.radius = 0, advanced.scoring.min_samples = 0,
         advanced.refinement.max_iterations = 0);
-}
+    rejects!(DetectEllipsesConfig: search.radii = vec![], refinement.max_axis_ratio = NAN,
+        tilts = vec![Tilt::new(0.5, 0.0)]);
 
-#[cfg(feature = "affine")]
-#[test]
-fn affine_config() {
-    use radsym::affine::{propose::AffineFrstConfig, transform::AffineMap};
-    rejects!(AffineFrstConfig: radius = 0, gradient_threshold = NAN, smoothing_factor = 0.0,
-        affine_maps = vec![], affine_maps = vec![AffineMap::new(1.0, 2.0, 2.0, 4.0)],
-        affine_maps = vec![AffineMap::new(NAN, 0.0, 0.0, 1.0)]);
+    // Tilts need the fused proposer, and have to be valid themselves.
+    let mut config = DetectEllipsesConfig::default();
+    config.search.proposer = Proposer::RsdFused;
+    config.tilts = Tilt::all_directions(0.5, 4);
+    config.validate().unwrap();
+    config.tilts.push(Tilt::new(0.0, 0.0));
+    assert!(config.validate().is_err());
 }

@@ -2,76 +2,37 @@
 
 ## Problem
 
-RSD addresses the same center-detection problem as
-[FRST](frst.md) -- finding centers of radially symmetric structures in
-grayscale images -- but trades discrimination for speed. In time-critical
-pipelines (real-time video, large radius sweeps), FRST's orientation
-accumulator and $\alpha$-exponent combination step become the bottleneck. RSD
-drops both, retaining only magnitude-based voting.
+RSD finds centers of round structures, as [FRST](frst.md) does, but several times faster. It
+drops the orientation accumulator and the exponent $\alpha$, and votes all radii into
+one map.
 
 ## Algorithm
 
-### Magnitude-only voting
+Each pixel $p$ with gradient $\mathbf{g}(p)$ and unit direction $\hat{\mathbf{g}}(p)$ adds
+its gradient magnitude at every radius $n$ of the set $\mathcal{N}$:
 
-As in FRST, each pixel $p$ with gradient $\mathbf{g}(p)$ and unit direction
-$\hat{\mathbf{g}}(p)$ defines affected pixels at radius $n$:
+$$M(q) = \sum_{n \in \mathcal{N}} \;\sum_{\{p \,:\, p \pm \operatorname{round}(n\,\hat{\mathbf{g}}(p)) = q\}} |\mathbf{g}(p)|.$$
 
-$$p_{+\text{ve}}(n) = p + \operatorname{round}\!\bigl(\hat{\mathbf{g}}(p) \cdot n\bigr),$$
+`Bright` votes along the gradient (+), `Dark` against it (−), `Both` in both directions. The
+map is then blurred once, with $\sigma$ = `smoothing_factor` times the median radius.
 
-$$p_{-\text{ve}}(n) = p - \operatorname{round}\!\bigl(\hat{\mathbf{g}}(p) \cdot n\bigr).$$
+FRST needs two accumulators and a blur for each radius. The blur takes most of the time,
+so a single one makes the difference: on a 1024 × 1024 image with five radii, 3.1 ms
+instead of 20.8 ms on one thread.
 
-RSD maintains a **single accumulator** $M_n$ per radius. Each voter adds its
-gradient magnitude at the affected pixel(s):
+## FRST or RSD?
 
-$$M_n(q) = \sum_{\{p \,:\, p_{+\text{ve}} = q\}} |\mathbf{g}(p)| \;+\;
-           \sum_{\{p \,:\, p_{-\text{ve}} = q\}} |\mathbf{g}(p)|.$$
+| | FRST | RSD |
+|---|---|---|
+| Time | grows with the number of radii | several times less |
+| Ranking of the peaks | the first N peaks hold 84% of N targets | 75%; needs more proposals to reach them all |
+| Sizes from 8 to 80 px together | all found: each radius has its own blur | 96%: one blur has to suit all sizes |
+| Strong tilt | misses some beyond 66° | better, and can vote for [tilted circles](tilted-circles.md#tilted-votes) |
 
-There is **no orientation accumulator** $O_n$ and **no $\alpha$-exponent
-step**. The absence of $O_n$ means RSD cannot distinguish a location where
-gradient directions converge coherently from one where strong but
-randomly-oriented gradients happen to land. This is the source of the speed /
-discrimination trade-off.
-
-### Smoothing and fusion
-
-The accumulator is Gaussian-smoothed exactly as in FRST:
-
-$$S_n = G_{\sigma_n} * M_n, \qquad \sigma_n = k_n \cdot n,$$
-
-and the multi-radius response is the sum over all tested radii:
-
-$$S = \sum_{n \in \mathcal{N}} S_n.$$
-
-As in FRST the kernel has height 1. Each $M_n$ is also divided by $n$, because a
-larger circle casts more votes. A full circle then has the same peak at every radius.
-
-### Computational advantage
-
-Per radius, FRST performs three operations per voting pixel (orientation
-increment, magnitude increment, combination via $\alpha$-power), plus
-normalizes $O_n$ globally. RSD performs one magnitude accumulation per voter.
-The Gaussian blur costs the same for both and takes most of the time, so the
-measured gain is only about 5%. The larger gain, 4 to 5 times, comes from the fused variant,
-which vote all radii into one accumulator and blur once.
-
-### Polarity handling
-
-Polarity logic is identical to FRST: `Bright` votes only at $p_{+\text{ve}}$,
-`Dark` only at $p_{-\text{ve}}$, and `Both` votes at both locations. Each
-polarity branch is implemented as a separate tight loop to avoid per-pixel
-branching.
-
-## When to use
-
-- **Real-time pipelines** where proposal generation must finish within a fixed
-  time budget.
-- **Large radius sweeps** (many values of $n$): RSD's per-radius cost is lower,
-  so the total cost scales more favorably.
-- **Coarse proposal stage** followed by a discriminative refinement step (e.g.,
-  radial center or ellipse fit) that will reject false positives anyway.
-
-When orientation selectivity matters -- for example, distinguishing a bullseye
-from a textured corner -- prefer FRST.
+The numbers are from generated scenes of discs and rectangles in noise. When the sizes are
+known within a factor of about three, `detect_circles` and `detect_ellipses` find the same
+targets with either, because they refine and score every proposal. Then choose `RsdFused` for
+speed. FRST is the default because it also copes with a wide range of sizes.
 
 ## Configuration
 
@@ -85,23 +46,19 @@ pub struct RsdConfig {
     pub gradient_threshold: f32,
     /// Which polarity to detect. Default: Both.
     pub polarity: Polarity,
-    /// Gaussian sigma = smoothing_factor * n. Default: 0.5.
+    /// Gaussian sigma = smoothing_factor * median radius. Default: 0.5.
     pub smoothing_factor: f32,
 }
 ```
 
-Note the absence of `alpha` -- no strictness exponent is needed because there
-is no orientation accumulator to normalize.
-
 ## API usage
 
-Because `RsdConfig` is `#[non_exhaustive]`, construct it from
-`RsdConfig::default()` and assign the fields you want to change:
+Construct `RsdConfig` from `default()` and assign the fields you want to change:
 
 ```rust
 use radsym::core::gradient::sobel_gradient;
 use radsym::core::image_view::ImageView;
-use radsym::propose::rsd::{rsd_response, RsdConfig};
+use radsym::propose::rsd::{rsd_response_fused, RsdConfig};
 use radsym::core::polarity::Polarity;
 
 let image = ImageView::from_slice(&pixels, width, height)?;
@@ -112,14 +69,9 @@ config.radii = vec![8, 10, 12];
 config.gradient_threshold = 2.0;
 config.polarity = Polarity::Bright;
 
-let response_map = rsd_response(&gradient, &config)?;
+let response_map = rsd_response_fused(&gradient, &config)?;
 // response_map.response() is an OwnedImage<f32> — apply NMS to extract peaks
 ```
-
-The single-pass fused variant is `rsd_response_fused`. It is a different detector,
-not a faster equivalent: with one accumulator for all radii, its peaks can lie
-elsewhere. On the ring-grid test image only 3 of 60 fused proposals fall within
-2 px of an FRST proposal. Validate on your images before switching.
 
 ### Several radius bands over one gradient
 

@@ -84,9 +84,8 @@ Use the homography-aware path when:
 - Perspective distortion is significant enough that standard FRST or direct
   ellipse fitting underperforms.
 
-When no homography is available, use standard [FRST](frst.md) or
-[GFRS](gfrs.md) for proposal generation and
-[ellipse refinement](ellipse-refine.md) for shape fitting.
+When no homography is available, use `detect_ellipses`; see
+[circles seen at an angle](tilted-circles.md).
 
 ## Configuration
 

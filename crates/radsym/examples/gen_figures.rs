@@ -14,14 +14,15 @@ use radsym::diagnostics::{
     Colormap, DiagnosticImage, overlay_circle, overlay_ellipse, overlay_proposals, response_heatmap,
 };
 use radsym::{
-    Circle, DetectCirclesConfig, Ellipse, FrstConfig, ImageView, OwnedImage, PixelCoord, Polarity,
-    ScoringConfig, detect_circles, detect_circles_with_diagnostics, detect_ellipses, frst_response,
-    save_diagnostic, score_circle_support, sobel_gradient,
+    Circle, DetectCirclesConfig, DetectEllipsesConfig, Ellipse, FrstConfig, ImageView, OwnedImage,
+    PixelCoord, Polarity, Proposer, ScoringConfig, Tilt, detect_circles,
+    detect_circles_with_diagnostics, detect_ellipses, detect_ellipses_with_diagnostics,
+    frst_response, save_diagnostic, score_circle_support, sobel_gradient,
 };
 
 #[path = "../tests/support/scene.rs"]
 mod scene;
-use scene::{Scene, mixed_scene, mixed_scene_config};
+use scene::{EllipseScene, Noise, Scene, mixed_scene, mixed_scene_config};
 
 const FOUND: [u8; 4] = [255, 107, 107, 255];
 const MARK: [u8; 4] = [120, 200, 255, 255];
@@ -178,6 +179,37 @@ fn ellipses() -> DiagnosticImage {
     side_by_side(&[left, right])
 }
 
+/// Votes of a dense ring pattern seen at 69°: for circles, and for tilted circles.
+fn tilt() -> DiagnosticImage {
+    const RATIO: f32 = 0.35;
+    let board = EllipseScene::board(RATIO, &mut Noise::new(7919));
+    let (w, h) = (board.scene.w, board.scene.h);
+    let data = board.scene.blur(0.8).render(4.0, 1);
+    let view = ImageView::from_slice(&data, w, h).unwrap();
+    let mut config = DetectEllipsesConfig::from(
+        DetectCirclesConfig::for_radii(8..=13)
+            .polarity(Polarity::Dark)
+            .proposer(Proposer::RsdFused)
+            .min_score(0.7),
+    );
+    let mut panels = vec![gray(&view)];
+    for tilts in [vec![], Tilt::all_directions(0.45, 6)] {
+        config.tilts = tilts;
+        let (found, evidence) = detect_ellipses_with_diagnostics(&view, &config).unwrap();
+        println!("  {} of {} rings", found.len(), board.targets.len());
+        let votes = evidence.response.response();
+        panels.push(response_heatmap(votes, Colormap::Magma));
+        if !config.tilts.is_empty() {
+            let mut image = gray(&view);
+            for d in &found {
+                overlay_ellipse(&mut image, &d.hypothesis, FOUND);
+            }
+            panels.push(image);
+        }
+    }
+    side_by_side(&panels)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../book/src/img");
     std::fs::create_dir_all(&out)?;
@@ -186,6 +218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("voting", voting()),
         ("scoring", scoring()),
         ("ellipses", ellipses()),
+        ("tilt", tilt()),
     ] {
         save_diagnostic(&figure, out.join(format!("{name}.png")))?;
     }

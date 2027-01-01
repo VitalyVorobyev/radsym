@@ -1,27 +1,23 @@
-//! Radial Symmetry Detector (RSD) — fast proposal variant.
+//! Radial Symmetry Detector (RSD): magnitude votes at all radii into one map.
 //!
-//! Implements a simplified magnitude-only center-voting scheme inspired by:
+//! Every pixel votes its gradient magnitude at every radius along its gradient. There
+//! is no orientation accumulator as in FRST, and all radii share one accumulator and
+//! one Gaussian blur, which makes this several times faster than FRST. Inspired by:
 //!
 //! - Barnes, N., Zelinsky, A., Fletcher, L.S. (2008). *Real-time speed sign
 //!   detection using the radial symmetry detector.* IEEE T-ITS 9(2).
 //!
-//! ## Differences from FRST
+//! [`rsd_response_fused_tilted`] votes for the centers of ellipses, after:
 //!
-//! RSD drops the orientation accumulator (`O_n`) and the alpha-exponent
-//! combination step. Each pixel votes only with its gradient magnitude into
-//! a single accumulator, which is then smoothed. This is slightly faster
-//! (about 5%; the blur dominates both) at the cost of lower discrimination
-//! against non-symmetric features (no orientation consistency check).
+//! - Ni, K., Singh, M., Bahlmann, C. (2012). *Fast radial symmetry detection under
+//!   affine transformations.* CVPR.
 
-use super::frst::{MIN_SMOOTHING_SIGMA, smoothing_gain};
 use crate::core::error::Result;
 use crate::core::gradient::GradientField;
-use crate::core::image_view::OwnedImage;
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 
-#[cfg(feature = "rayon")]
-use rayon::prelude::*;
+use super::tilt::Tilt;
 
 /// Configuration for RSD response computation.
 #[derive(Debug, Clone)]
@@ -76,190 +72,11 @@ impl Default for RsdConfig {
     }
 }
 
-#[inline]
-fn accumulate_vote(acc_data: &mut [Scalar], w: usize, h: usize, x: i32, y: i32, mag: Scalar) {
-    if x >= 0 && (x as usize) < w && y >= 0 && (y as usize) < h {
-        // The range test proves `y*w + x < w*h`, in bounds for `acc_data`.
-        crate::core::unchecked::add_at(acc_data, y as usize * w + x as usize, mag);
-    }
-}
-
-fn accumulate_response(sum: &mut OwnedImage<Scalar>, single: &OwnedImage<Scalar>) {
-    for (dst, src) in sum.data_mut().iter_mut().zip(single.data().iter().copied()) {
-        *dst += src;
-    }
-}
-
-/// Compute the RSD response map for a single radius.
-///
-/// Magnitude-only voting: each pixel with sufficient gradient magnitude
-/// votes along its gradient direction, accumulating `|g|` at the target
-/// pixel. No orientation accumulator is maintained. The result is weighted so
-/// that a full circle has the same peak at every radius. This is the
-/// single-radius vote primitive; use [`rsd_response`] to combine
-/// contributions across all radii in [`RsdConfig::radii`].
-///
-/// This low-level primitive is retained in the public API deliberately (for
-/// benchmarking and composition); most callers want [`rsd_response`].
-pub fn rsd_response_single(
-    gradient: &GradientField,
-    radius: u32,
-    config: &RsdConfig,
-) -> Result<OwnedImage<Scalar>> {
-    config.validate()?;
-    let w = gradient.width();
-    let h = gradient.height();
-    let radius_f = radius as Scalar;
-
-    let mut acc = OwnedImage::<Scalar>::zeros(w, h)?;
-    let acc_data = acc.data_mut();
-    let gx_data = gradient.gx.data();
-    let gy_data = gradient.gy.data();
-
-    let thresh_sq = config.gradient_threshold * config.gradient_threshold;
-    match config.polarity {
-        Polarity::Bright => {
-            for y in 0..h {
-                for x in 0..w {
-                    let idx = y * w + x;
-                    // `idx = y*w + x` with `y < h`, `x < w` ⇒ `idx < w*h`.
-                    let gx = crate::core::unchecked::ld(gx_data, idx);
-                    let gy = crate::core::unchecked::ld(gy_data, idx);
-                    let mag_sq = gx * gx + gy * gy;
-                    if mag_sq < thresh_sq || mag_sq == 0.0 {
-                        continue;
-                    }
-
-                    let mag = mag_sq.sqrt();
-                    let inv_mag = mag.recip();
-                    let offset_x = (gx * inv_mag * radius_f).round() as i32;
-                    let offset_y = (gy * inv_mag * radius_f).round() as i32;
-                    accumulate_vote(
-                        acc_data,
-                        w,
-                        h,
-                        x as i32 + offset_x,
-                        y as i32 + offset_y,
-                        mag,
-                    );
-                }
-            }
-        }
-        Polarity::Dark => {
-            for y in 0..h {
-                for x in 0..w {
-                    let idx = y * w + x;
-                    // `idx = y*w + x` with `y < h`, `x < w` ⇒ `idx < w*h`.
-                    let gx = crate::core::unchecked::ld(gx_data, idx);
-                    let gy = crate::core::unchecked::ld(gy_data, idx);
-                    let mag_sq = gx * gx + gy * gy;
-                    if mag_sq < thresh_sq || mag_sq == 0.0 {
-                        continue;
-                    }
-
-                    let mag = mag_sq.sqrt();
-                    let inv_mag = mag.recip();
-                    let offset_x = (gx * inv_mag * radius_f).round() as i32;
-                    let offset_y = (gy * inv_mag * radius_f).round() as i32;
-                    accumulate_vote(
-                        acc_data,
-                        w,
-                        h,
-                        x as i32 - offset_x,
-                        y as i32 - offset_y,
-                        mag,
-                    );
-                }
-            }
-        }
-        Polarity::Both => {
-            for y in 0..h {
-                for x in 0..w {
-                    let idx = y * w + x;
-                    // `idx = y*w + x` with `y < h`, `x < w` ⇒ `idx < w*h`.
-                    let gx = crate::core::unchecked::ld(gx_data, idx);
-                    let gy = crate::core::unchecked::ld(gy_data, idx);
-                    let mag_sq = gx * gx + gy * gy;
-                    if mag_sq < thresh_sq || mag_sq == 0.0 {
-                        continue;
-                    }
-
-                    let mag = mag_sq.sqrt();
-                    let inv_mag = mag.recip();
-                    let offset_x = (gx * inv_mag * radius_f).round() as i32;
-                    let offset_y = (gy * inv_mag * radius_f).round() as i32;
-                    let x = x as i32;
-                    let y = y as i32;
-                    accumulate_vote(acc_data, w, h, x + offset_x, y + offset_y, mag);
-                    accumulate_vote(acc_data, w, h, x - offset_x, y - offset_y, mag);
-                }
-            }
-        }
-    }
-
-    // Weight by the height of the smoothed peak, which is the same at every radius
-    // for a full circle: its votes grow with the radius, the kernel spreads them.
-    let sigma = config.smoothing_factor * radius_f;
-    let weight = smoothing_gain(sigma) / radius_f;
-    for value in acc.data_mut() {
-        *value *= weight;
-    }
-    if sigma > MIN_SMOOTHING_SIGMA {
-        crate::core::blur::gaussian_blur_inplace(&mut acc, sigma);
-    }
-
-    Ok(acc)
-}
-
-/// Compute the multi-radius RSD response by summing single-radius responses.
-///
-/// Returns the summed response wrapped in a [`ResponseMap`](super::extract::ResponseMap)
-/// tagged with [`ProposalSource::Rsd`](super::seed::ProposalSource::Rsd).
-pub fn rsd_response(
-    gradient: &GradientField,
-    config: &RsdConfig,
-) -> Result<super::extract::ResponseMap> {
-    config.validate()?;
-    let w = gradient.width();
-    let h = gradient.height();
-    let mut sum = OwnedImage::<Scalar>::zeros(w, h)?;
-
-    #[cfg(feature = "rayon")]
-    let per_radius = config
-        .radii
-        .par_iter()
-        .map(|&radius| rsd_response_single(gradient, radius, config))
-        .collect::<Vec<_>>();
-
-    #[cfg(not(feature = "rayon"))]
-    for &radius in &config.radii {
-        let single = rsd_response_single(gradient, radius, config)?;
-        accumulate_response(&mut sum, &single);
-    }
-
-    #[cfg(feature = "rayon")]
-    for single in per_radius {
-        let single = single?;
-        accumulate_response(&mut sum, &single);
-    }
-
-    Ok(super::extract::ResponseMap::new(
-        sum,
-        super::seed::ProposalSource::Rsd,
-    ))
-}
-
 /// Compute a fused multi-radius RSD response map in a single pixel pass.
 ///
-/// Unlike [`rsd_response`], which processes each radius independently
-/// (separate accumulator and Gaussian blur per radius), this function
-/// fuses all radii into **one** pixel traversal with a single shared
-/// accumulator and **one** final Gaussian blur.
-///
-/// - **One** image traversal (vs. N for standard RSD).
-/// - **One** Gaussian blur with `sigma = smoothing_factor * median(radii)`
-///   (vs. N per-radius blurs).
-/// - **One** accumulator allocation (vs. N).
+/// All radii share one pixel traversal, one accumulator and one final Gaussian blur
+/// with `sigma = smoothing_factor * median(radii)`, where
+/// [`frst_response`](super::frst::frst_response) needs one of each per radius.
 ///
 /// # Example
 ///
@@ -288,16 +105,76 @@ pub fn rsd_response_fused(
     gradient: &GradientField,
     config: &RsdConfig,
 ) -> Result<super::extract::ResponseMap> {
+    rsd_response_fused_tilted(gradient, config, &[Tilt::NONE])
+}
+
+/// [`rsd_response_fused`] for circles on tilted planes, which are ellipses in the
+/// image.
+///
+/// Votes once per tilt and returns the largest response of every pixel, at the price
+/// of one [`rsd_response_fused`] per tilt. [`RsdConfig::radii`] are the mean radii of
+/// the ellipses. Add [`Tilt::NONE`] to find circles too, as
+/// [`Tilt::all_directions`] does.
+///
+/// Separate targets do not need this down to an axis ratio of about 0.4: blurred, the
+/// votes of an ellipse still have their peak in its center. In a dense pattern the
+/// stray votes of the neighbors drown it.
+///
+/// Reference: Ni, K., Singh, M., Bahlmann, C. *Fast radial symmetry detection under
+/// affine transformations.* CVPR 2012.
+///
+/// # Example
+///
+/// ```rust
+/// use radsym::{ImageView, RsdConfig, Tilt, rsd_response_fused_tilted, sobel_gradient};
+///
+/// let (w, h) = (96, 64);
+/// let data: Vec<u8> = (0..w * h)
+///     .map(|i| {
+///         let (x, y) = ((i % w) as f32 - 48.0, (i / w) as f32 - 32.0);
+///         if (x / 20.0).powi(2) + (y / 8.0).powi(2) <= 1.0 { 200 } else { 50 }
+///     })
+///     .collect();
+/// let gradient = sobel_gradient(&ImageView::from_slice(&data, w, h).unwrap()).unwrap();
+/// let mut config = RsdConfig::default();
+/// config.radii = vec![14];
+/// config.smoothing_factor = 0.1;
+/// let tilted = rsd_response_fused_tilted(&gradient, &config, &[Tilt::new(0.4, 0.0)]).unwrap();
+/// let response = tilted.response().data();
+/// let best = (0..w * h).max_by(|&a, &b| response[a].total_cmp(&response[b])).unwrap();
+/// assert!((best % w).abs_diff(48) <= 1 && (best / w).abs_diff(32) <= 1);
+/// ```
+pub fn rsd_response_fused_tilted(
+    gradient: &GradientField,
+    config: &RsdConfig,
+    tilts: &[Tilt],
+) -> Result<super::extract::ResponseMap> {
     config.validate()?;
-    let accumulator = super::fused::fused_voting_pass(
-        gradient,
-        &config.radii,
-        config.gradient_threshold,
-        config.polarity,
-        config.smoothing_factor,
-    )?;
+    tilts.iter().try_for_each(Tilt::validate)?;
+    let Some((first, others)) = tilts.split_first() else {
+        return Err(crate::core::error::RadSymError::InvalidConfig {
+            reason: "tilts must be non-empty",
+        });
+    };
+    let vote = |tilt: &Tilt| {
+        super::fused::fused_voting_pass(
+            gradient,
+            &config.radii,
+            config.gradient_threshold,
+            config.polarity,
+            config.smoothing_factor,
+            tilt,
+        )
+    };
+    let mut response = vote(first)?;
+    for tilt in others {
+        let other = vote(tilt)?;
+        for (r, &o) in response.data_mut().iter_mut().zip(other.data()) {
+            *r = r.max(o);
+        }
+    }
     Ok(super::extract::ResponseMap::new(
-        accumulator,
+        response,
         super::seed::ProposalSource::Rsd,
     ))
 }
@@ -516,7 +393,7 @@ mod tests {
             polarity: Polarity::Bright,
             ..RsdConfig::default()
         };
-        let response = rsd_response(&grad, &config).unwrap();
+        let response = rsd_response_fused(&grad, &config).unwrap();
 
         let peaks = non_maximum_suppression(
             &response.view(),
@@ -611,7 +488,7 @@ mod tests {
         let image = ImageView::from_slice(&data, size, size).unwrap();
         let grad = sobel_gradient(&image).unwrap();
 
-        let response = rsd_response(&grad, &RsdConfig::default()).unwrap();
+        let response = rsd_response_fused(&grad, &RsdConfig::default()).unwrap();
         assert_eq!(response.response().width(), size);
         assert_eq!(response.response().height(), size);
     }
@@ -643,7 +520,7 @@ mod tests {
             polarity: Polarity::Bright,
             ..RsdConfig::default()
         };
-        let response = rsd_response(&grad, &config).unwrap();
+        let response = rsd_response_fused(&grad, &config).unwrap();
 
         let peaks = non_maximum_suppression(
             &response.view(),
@@ -706,7 +583,7 @@ mod tests {
         let image = ImageView::from_slice(&data, size, size).unwrap();
         let grad = sobel_gradient(&image).unwrap();
 
-        let no_thresh = rsd_response(
+        let no_thresh = rsd_response_fused(
             &grad,
             &RsdConfig {
                 radii: vec![8],
@@ -716,7 +593,7 @@ mod tests {
         )
         .unwrap();
 
-        let with_thresh = rsd_response(
+        let with_thresh = rsd_response_fused(
             &grad,
             &RsdConfig {
                 radii: vec![8],
@@ -748,8 +625,6 @@ mod tests {
         assert!(err_no < 5.0);
         assert!(err_th < 5.0);
     }
-
-    // --- rsd_response_fused tests ---
 
     #[test]
     fn rsd_fused_detects_bright_disk() {
@@ -790,40 +665,5 @@ mod tests {
         let response = rsd_response_fused(&grad, &RsdConfig::default()).unwrap();
         assert_eq!(response.response().width(), 40);
         assert_eq!(response.response().height(), 30);
-    }
-
-    #[test]
-    fn rsd_fused_matches_rsd_peak_location() {
-        let size = 100;
-        let data = make_disk(size, 50.0, 50.0, 16.0);
-        let image = ImageView::from_slice(&data, size, size).unwrap();
-        let grad = sobel_gradient(&image).unwrap();
-
-        let config = RsdConfig {
-            radii: vec![14, 15, 16, 17, 18],
-            gradient_threshold: 1.0,
-            polarity: Polarity::Bright,
-            ..RsdConfig::default()
-        };
-
-        let rsd = rsd_response(&grad, &config).unwrap();
-        let fused = rsd_response_fused(&grad, &config).unwrap();
-
-        let find_peak = |data: &[f32], w: usize| -> (usize, usize) {
-            let (idx, _) = data
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
-                .unwrap();
-            (idx % w, idx / w)
-        };
-
-        let (rx, ry) = find_peak(rsd.response().data(), size);
-        let (fx, fy) = find_peak(fused.response().data(), size);
-        let dist = ((rx as f32 - fx as f32).powi(2) + (ry as f32 - fy as f32).powi(2)).sqrt();
-        assert!(
-            dist < 3.0,
-            "peak locations differ by {dist}px: rsd=({rx},{ry}) fused=({fx},{fy})"
-        );
     }
 }

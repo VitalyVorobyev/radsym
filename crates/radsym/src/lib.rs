@@ -66,7 +66,6 @@
 //! - `rayon` — voting, and in [`detect_circles`] and [`detect_ellipses`] also
 //!   refinement and scoring, on several threads; identical output
 //! - `image-io` — load images via the `image` crate
-//! - `affine` — experimental affine-aware extensions (GFRS)
 //! - `serde` — serialization support
 //! - `schemars` — `schemars::JsonSchema` for the detection config types
 //!   (implies `serde`); the schema is emitted to `schemas/` by `cargo xtask emit-schemas`
@@ -82,9 +81,6 @@ pub mod prelude;
 pub mod propose;
 pub mod refine;
 pub mod support;
-
-#[cfg(feature = "affine")]
-pub mod affine;
 
 // Re-export the most commonly used types at crate root. The root facade is
 // intentionally small: it carries the result/config/stage contract for the
@@ -114,9 +110,11 @@ pub use crate::propose::homography::{
 };
 pub use crate::propose::remap::{remap_proposal_to_image, remap_proposals_to_image};
 pub use crate::propose::rsd::{
-    RsdBand, RsdBandsConfig, RsdConfig, rsd_response, rsd_response_fused, rsd_response_fused_bands,
+    RsdBand, RsdBandsConfig, RsdConfig, rsd_response_fused, rsd_response_fused_bands,
+    rsd_response_fused_tilted,
 };
 pub use crate::propose::seed::{Proposal, ProposalSource, SeedPoint};
+pub use crate::propose::tilt::Tilt;
 
 // Support scoring
 pub use crate::support::score::{

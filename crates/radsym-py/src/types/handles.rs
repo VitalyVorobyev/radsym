@@ -46,7 +46,7 @@ impl PyGradientField {
 
 /// FRST or RSD response accumulator map.
 ///
-/// Created by :func:`frst_response` or :func:`rsd_response`.
+/// Created by :func:`frst_response` or :func:`rsd_response_fused`.
 /// Pass to :func:`extract_proposals` for center detection.
 ///
 /// Attributes:

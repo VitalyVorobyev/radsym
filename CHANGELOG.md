@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
+`detect_ellipses` finds circles at much stronger tilt: separate ones up to 66° instead of 60°, or
+70° with `RsdFused`, and dense patterns too with the new `tilts`. Results of `rsd_response_fused` and
+`rsd_response_fused_bands` are bit-identical to 0.9.0.
+
+### Migration
+
+- **`rsd_response`, `rsd_response_single` and `Proposer::Rsd` are removed**, in Python and
+  JavaScript too (`"rsd"`). They were as slow as FRST and less selective. Use
+  `rsd_response_fused` and `RsdFused` (`"rsd_fused"`), or FRST if sizes span a factor of
+  10 or more.
+- **The `affine` feature and module are removed.** Instead of `affine_frst_responses`, use
+  `rsd_response_fused_tilted` with `Tilt::all_directions`; for the shape, use
+  `detect_ellipses`.
+- **`EllipseRefineConfig::max_axis_ratio` is 3 by default**, not 2.5. Set 2.5 to get the old
+  limit back.
+- **`detect_ellipses` no longer uses `max_center_shift_fraction`**, except on strongly blurred
+  edges. It accepts an ellipse that contains its proposal and has a mean radius in the
+  range of `radii`.
+
+### Added
+
+- `Tilt`, `rsd_response_fused_tilted` and `DetectEllipsesConfig::tilts`: votes that meet in the
+  center of tilted circles, for dense patterns beyond a tilt of 60°. One fused vote per tilt.
+- Python: `Tilt`, `rsd_response_fused_tilted` and the `tilts` argument of `detect_ellipses`.
+- Book: a chapter on circles seen at an angle.
+
+### Changed
+
+- `detect_ellipses` fits an ellipse to the gradient directions around each proposal, instead of
+  starting from a circle. With concentric edges it reports the outermost.
+- `detect_ellipses` takes longer: about 20–35% on `testdata/ringgrid.png`, measured on a busy machine.
+  Very faint, strongly blurred rings can be missed that 0.9.0 found: two of about 130 on that image.
+
+### Fixed
+
+- Book: formulas are rendered; they were shown as LaTeX source.
+
 ## [0.9.0] - 2026-12-30
 
 Faster voting, above all on large images. On a 4096×3000 image (Apple M4 Pro, 12

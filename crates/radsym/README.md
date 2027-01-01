@@ -69,7 +69,7 @@ score. Use `detect_circles_with_diagnostics` to also receive a
 candidates, and per-detection `SupportScoreBreakdown`.
 
 For per-stage control, the propose-refine-score stages remain available as
-free functions: `sobel_gradient`, `frst_response` / `rsd_response` /
+free functions: `sobel_gradient`, `frst_response` /
 `rsd_response_fused`, `extract_proposals`,
 `score_circle_support` / `score_ellipse_support`, and `refine_circle` /
 `refine_ellipse`.
@@ -81,7 +81,6 @@ free functions: `sobel_gradient`, `frst_response` / `rsd_response` /
 - `support`: support scoring
 - `refine`: radial center, circle refinement, ellipse refinement
 - `diagnostics`: response heatmaps, overlays, detection diagnostics
-- `affine`: experimental affine-aware extensions behind the `affine` feature
 
 The crate root carries the common propose-refine-score contract. Low-level
 helpers stay under their module paths — pyramids under `core::pyramid`,
@@ -96,7 +95,6 @@ Most config and result structs are `#[non_exhaustive]`: construct them via
 - `rayon`: voting, and in `detect_circles` and `detect_ellipses` also refinement
   and scoring, on several threads; identical output
 - `image-io`: PNG and JPEG image loading via `image`
-- `affine`: experimental affine-aware extensions
 - `serde`: serialization for configs and results
 - `schemars`: `JsonSchema` for the detection config types (implies `serde`)
 - `unsafe-opt`: unchecked-indexing fast paths in the voting hot loops
@@ -110,8 +108,9 @@ Most config and result structs are `#[non_exhaustive]`: construct them via
   `min_score` (default 0.5) to keep them.
 - **A square scores 0.6 to 0.7 as a circle.** Raise `min_score` if the image has
   compact shapes that are not round.
-- **Tilted circles are ellipses.** Use `detect_ellipses` for them. It is reliable up
-  to an axis ratio of about 2.2.
+- **Tilted circles are ellipses.** Use `detect_ellipses` for them. It finds separate
+  circles tilted by up to 66°, or 70° with `RsdFused`. Dense patterns beyond 60° also need `tilts`; see
+  [circles seen at an angle](https://vitalyvorobyev.github.io/radsym/book/algorithms/tilted-circles.html).
 - **`gradient_threshold` is in input units**, so it depends on bit depth.
 - **`gradient_threshold` 0 lets every textured pixel vote.** Raising it is the
   simplest way to speed up detection.
@@ -127,7 +126,7 @@ Most config and result structs are `#[non_exhaustive]`: construct them via
 - FRST: Loy and Zelinsky, IEEE TPAMI 2003
 - RSD: Barnes, Zelinsky, Fletcher, IEEE T-ITS 2008
 - Radial center: Parthasarathy, Nature Methods 2012
-- GFRS: Ni, Singh, Bahlmann, CVPR 2012
+- Tilted votes: Ni, Singh, Bahlmann, CVPR 2012
 - Gradient thinning (`core::gradient::thin_gradient`): Canny, IEEE TPAMI 1986
 
 ## License

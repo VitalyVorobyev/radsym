@@ -470,22 +470,6 @@ fn test_gradient_operator_config_affects_output() {
 // ---------------------------------------------------------------------------
 
 #[wasm_bindgen_test]
-fn test_rsd_response_dimensions() {
-    let size = 64;
-    let pixels = synthetic_disk_rgba(size, 32.0, 32.0, 10.0);
-
-    let mut processor = RadSymProcessor::new();
-    let response = processor
-        .rsd_response(&pixels, size, size)
-        .expect("rsd_response should succeed");
-    assert_eq!(
-        response.length() as usize,
-        size * size,
-        "RSD response must have width*height elements"
-    );
-}
-
-#[wasm_bindgen_test]
 fn test_rsd_response_fused_dimensions() {
     let size = 64;
     let pixels = synthetic_disk_rgba(size, 32.0, 32.0, 10.0);
@@ -504,7 +488,7 @@ fn test_rsd_differs_from_frst() {
 
     let mut processor = RadSymProcessor::new();
     let frst: Vec<f32> = processor.frst_response(&rgba, w, h).unwrap().to_vec();
-    let rsd: Vec<f32> = processor.rsd_response(&rgba, w, h).unwrap().to_vec();
+    let rsd: Vec<f32> = processor.rsd_response_fused(&rgba, w, h).unwrap().to_vec();
 
     assert_eq!(frst.len(), rsd.len());
     assert_ne!(frst, rsd, "FRST and RSD responses must differ");
@@ -534,7 +518,7 @@ fn test_extract_proposals_rsd() {
     processor.set_polarity("dark").unwrap();
     processor.set_radii(&[9, 11, 13, 15, 17]);
     let proposals = processor
-        .extract_proposals(&rgba, w, h, "rsd")
+        .extract_proposals(&rgba, w, h, "rsd_fused")
         .expect("extract_proposals rsd should succeed");
     assert!(proposals.length() > 0, "RSD should find proposals");
 }
@@ -545,7 +529,7 @@ fn test_response_heatmap_all_algorithms() {
     let pixels = synthetic_disk_rgba(size, 32.0, 32.0, 10.0);
 
     let mut processor = RadSymProcessor::new();
-    for algo in &["frst", "rsd", "rsd_fused"] {
+    for algo in &["frst", "rsd_fused"] {
         let heatmap = processor
             .response_heatmap(&pixels, size, size, algo, "hot")
             .unwrap_or_else(|_| panic!("response_heatmap({algo}) should succeed"));

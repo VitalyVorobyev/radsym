@@ -3,8 +3,7 @@
 Usage:
     python detect_ringgrid_rsd_fused.py path/to/ringgrid.png [--output result.png]
 
-Uses rsd_response_fused (fused single-pass RSD variant) which is faster
-than per-radius rsd_response when many radii are tested.
+Uses rsd_response_fused, which votes at all radii in a single pass.
 """
 
 from __future__ import annotations

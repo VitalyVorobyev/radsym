@@ -8,3 +8,7 @@ description = "Algorithms and API guide for the radsym Rust library"
 [output.html]
 git-repository-url = "https://github.com/VitalyVorobyev/radsym"
 edit-url-template = "https://github.com/VitalyVorobyev/radsym/edit/main/book/{path}"
+
+# Formulas ($...$ and $$...$$).
+[preprocessor.katex]
+after = ["links"]

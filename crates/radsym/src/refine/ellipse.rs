@@ -19,10 +19,11 @@ use nalgebra::SVector;
 
 use crate::core::coords::PixelCoord;
 use crate::core::error::Result;
-use crate::core::geometry::Ellipse;
+use crate::core::geometry::{Circle, Ellipse};
 use crate::core::gradient::GradientField;
 use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
+use crate::support::score::{ScoringConfig, score_ellipse_with_polarity};
 
 use super::contour::fit_contour;
 use super::edge_profiles::{
@@ -33,11 +34,18 @@ use super::ellipse_fit::{
     EllipseFitOutcome, compare_fit_quality, ellipse_residual_and_jacobian, guard_ellipse,
     min_inlier_count, normalize_ellipse, refine_from_observations, weighted_covariance_guess,
 };
+use super::gradient_ellipse::ellipses_around;
 use super::radial_center::{RadialCenterConfig, radial_center_refine_from_gradient};
 use super::result::{RefinementResult, RefinementStatus, Uncertainty};
 
 const RADIAL_SAMPLE_STEP: Scalar = 1.0;
 const NORMAL_SAMPLE_STEP: Scalar = 0.75;
+/// Most outlines of one proposal that are fitted to their edge.
+const MAX_STARTS: usize = 3;
+/// How far below and above the requested mean radii a found ellipse may be.
+const MEAN_RADIUS_SLACK: Scalar = 0.8;
+/// Share of the best score that an outline farther out needs to be preferred.
+const OUTERMOST_SCORE: Scalar = 0.85;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct EdgeObservation {
@@ -69,10 +77,13 @@ pub struct EllipseRefineConfig {
     #[cfg_attr(feature = "schemars", schemars(extend("x-unit" = "px")))]
     pub convergence_tol: Scalar,
     /// Maximum allowed center shift from the original seed, as a fraction of the seed
-    /// radius; must be > 0.
+    /// radius; must be > 0. [`detect_ellipses`](crate::detect_ellipses) instead accepts
+    /// every ellipse that contains its proposal.
     #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     pub max_center_shift_fraction: Scalar,
-    /// Maximum allowed ellipse axis ratio; must be at least 1.
+    /// Maximum allowed ellipse axis ratio (major by minor axis); must be at least 1. A
+    /// circle seen at 70° has a ratio of 2.9. A higher limit accepts more elongated
+    /// clutter, such as rectangles.
     #[cfg_attr(feature = "schemars", schemars(range(min = 1.0)))]
     pub max_axis_ratio: Scalar,
     /// Advanced edge-acquisition and sampling knobs.
@@ -186,7 +197,7 @@ impl Default for EllipseRefineConfig {
             max_iterations: 5,
             convergence_tol: 0.1,
             max_center_shift_fraction: 0.4,
-            max_axis_ratio: 2.5,
+            max_axis_ratio: 3.0,
             advanced: EllipseRefineAdvanced::default(),
         }
     }
@@ -646,6 +657,107 @@ pub(crate) fn refine_ellipse_with_polarity(
         iterations,
         uncertainty,
     })
+}
+
+/// Find the ellipse around a proposal, whose size is known only as a range of mean
+/// radii.
+///
+/// Fits ellipses to the gradient directions in windows of all sizes
+/// ([`gradient_ellipse`](super::gradient_ellipse)), takes the one with the best
+/// support, and fits that to its edge. Strong blur spreads an edge too wide for this:
+/// then the edge search of [`refine_ellipse`] starts from the circle `proposal`.
+pub(crate) fn find_ellipse(
+    gradient: &GradientField,
+    proposal: &Circle,
+    mean_radii: (Scalar, Scalar),
+    polarity: Polarity,
+    config: &EllipseRefineConfig,
+    scoring: &ScoringConfig,
+) -> Result<RefinementResult<Ellipse>> {
+    let found = ellipse_from_directions(
+        gradient,
+        proposal.center,
+        mean_radii,
+        polarity,
+        config,
+        scoring,
+    );
+    match found {
+        Some(result) => Ok(result),
+        None => refine_ellipse_with_polarity(gradient, &(*proposal).into(), polarity, config),
+    }
+}
+
+/// The first part of [`find_ellipse`].
+fn ellipse_from_directions(
+    gradient: &GradientField,
+    center: PixelCoord,
+    mean_radii: (Scalar, Scalar),
+    polarity: Polarity,
+    config: &EllipseRefineConfig,
+    scoring: &ScoringConfig,
+) -> Option<RefinementResult<Ellipse>> {
+    // The semi-major axis is at least the mean radius and less than twice that.
+    let widest = 2.0 * config.max_axis_ratio / (1.0 + config.max_axis_ratio);
+    let sizes = (mean_radii.0, widest * mean_radii.1);
+    let in_range = |e: &Ellipse| {
+        (MEAN_RADIUS_SLACK * mean_radii.0..=mean_radii.1 / MEAN_RADIUS_SLACK)
+            .contains(&e.mean_radius())
+    };
+    let mut candidates: Vec<(Scalar, Ellipse)> = Vec::new();
+    for sign in [
+        (polarity.votes_positive(), -1.0),
+        (polarity.votes_negative(), 1.0),
+    ]
+    .into_iter()
+    .filter_map(|(wanted, sign)| wanted.then_some(sign))
+    {
+        for e in ellipses_around(gradient, center, sizes, sign, config.max_axis_ratio) {
+            if in_range(&e) {
+                let score = score_ellipse_with_polarity(gradient, &e, polarity, 2.0, scoring);
+                candidates.push((score.total, e));
+            }
+        }
+    }
+    // Best first; stable, so that equal scores keep a fixed order. Concentric edges
+    // score about the same: of those the outermost is the target.
+    let best = candidates.iter().map(|c| c.0).fold(0.0, Scalar::max);
+    let size = |c: &(Scalar, Ellipse)| {
+        let good = c.0 >= OUTERMOST_SCORE * best;
+        if good { c.1.mean_radius() } else { 0.0 }
+    };
+    candidates.sort_by(|a, b| size(b).total_cmp(&size(a)).then(b.0.total_cmp(&a.0)));
+
+    for (i, (_, start)) in candidates.iter().take(MAX_STARTS).enumerate() {
+        let Some((fitted, sigma)) = fit_ellipse_contour(gradient, start) else {
+            continue;
+        };
+        let (w, h) = (gradient.width() as Scalar, gradient.height() as Scalar);
+        let on_image = (0.0..w).contains(&fitted.center.x) && (0.0..h).contains(&fitted.center.y);
+        if on_image
+            && in_range(&fitted)
+            && fitted.semi_major <= config.max_axis_ratio * fitted.semi_minor
+            && contains(&fitted, center)
+        {
+            return Some(RefinementResult {
+                hypothesis: fitted,
+                status: RefinementStatus::Converged,
+                residual: 0.0,
+                iterations: i + 1,
+                uncertainty: Some(sigma),
+            });
+        }
+    }
+    None
+}
+
+/// Whether `point` is inside the ellipse. A proposal outside belongs to a neighbor.
+fn contains(ellipse: &Ellipse, point: PixelCoord) -> bool {
+    let (sin, cos) = ellipse.angle.sin_cos();
+    let offset = point - ellipse.center;
+    let along = (offset.x * cos + offset.y * sin) / ellipse.semi_major;
+    let across = (offset.y * cos - offset.x * sin) / ellipse.semi_minor;
+    along.hypot(across) <= 1.0
 }
 
 /// Fit the ellipse to its whole edge.

@@ -57,10 +57,13 @@ for (let i = 0; i < result.length; i += 4) {
 ### Detect circles seen at an angle
 
 ```js
-// The optional last argument limits the axis ratio (default 2.5).
+// The optional last argument limits the axis ratio (default 3).
 const ellipses = processor.detect_ellipses(imageData.data, canvas.width, canvas.height);
 // stride 8: [x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]
 ```
+
+Dense patterns seen at more than about 60° need votes for tilted circles, which
+`set_ellipse_config_json` takes as `tilts` together with the `rsd_fused` proposer.
 
 `center_sigma` and `radius_sigma` are the estimated errors in pixels, or `NaN` if
 unknown.
@@ -68,7 +71,7 @@ unknown.
 ### Visualize a response heatmap
 
 ```js
-// algorithm: 'frst' | 'rsd' | 'rsd_fused'
+// algorithm: 'frst' | 'rsd_fused'
 // colormap:  'jet' | 'hot' | 'magma'
 const heatmap = processor.response_heatmap(imageData.data, w, h, 'frst', 'hot');
 // heatmap is Uint8Array of RGBA pixels (length w * h * 4)
@@ -83,9 +86,8 @@ ctx.putImageData(img, 0, 0);
 const frst = processor.frst_response(imageData.data, w, h);
 // Float32Array of length w * h, row-major
 
-// RSD and its fused single-pass variant share the same output shape:
-const rsd = processor.rsd_response(imageData.data, w, h);
-const rsdFused = processor.rsd_response_fused(imageData.data, w, h);
+// RSD votes at all radii in one pass and is several times faster:
+const rsd = processor.rsd_response_fused(imageData.data, w, h);
 ```
 
 ### Gradient field
@@ -115,7 +117,7 @@ All `DetectCirclesConfig` fields are exposed as flat setters:
 | `set_convergence_tol(f32)` | `0.1` | Refinement convergence (px) |
 | `set_max_center_drift(f32)` | `0.5` | Max center drift as fraction of radius |
 | `set_polarity(str)` | `"both"` | `"bright"`, `"dark"`, `"both"` |
-| `set_proposer(str)` | `"frst"` | `"frst"`, `"rsd"`, `"rsd_fused"` |
+| `set_proposer(str)` | `"frst"` | `"frst"`, `"rsd_fused"` |
 | `set_radius_hint(f32)` | `10.0` | Initial radius hypothesis |
 | `set_min_score(f32)` | `0.5` | Minimum score threshold |
 | `set_gradient_operator(str)` | `"sobel"` | `"sobel"` or `"scharr"` |
@@ -189,7 +191,6 @@ for (let i = 0; i < result.length; i += columns.length) {
 | `detect_circles_detailed` | `Float32Array` | 9 | `x, y, radius, score, ringness, coverage, status, center_sigma, radius_sigma` |
 | `detect_ellipses` | `Float32Array` | 8 | `x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma` |
 | `frst_response` | `Float32Array` | 1 | response value |
-| `rsd_response` | `Float32Array` | 1 | response value |
 | `rsd_response_fused` | `Float32Array` | 1 | response value |
 | `response_heatmap` | `Uint8Array` | 4 | R, G, B, A |
 | `gradient_field` | `Float32Array` | 2 | gx, gy |

@@ -3,7 +3,8 @@
 //!
 //! Every pixel with a non-zero gradient that clears the threshold votes its
 //! magnitude at `round(±(gx, gy) / |g| * r)` for every radius `r`
-//! ([`Voter::vote`]).
+//! ([`Voter::vote`]). With a [`Tilt`] the vote goes to the center of the ellipse
+//! that has the gradient as its normal there, which is at most `r` away as well.
 //!
 //! ## Order of the votes
 //!
@@ -33,6 +34,8 @@ use crate::core::polarity::Polarity;
 use crate::core::scalar::Scalar;
 
 use crate::core::unchecked::add_at;
+
+use super::tilt::Tilt;
 
 /// Rows and columns of a source cell. Fixed, so the summation order (and with
 /// it the output) does not depend on the thread count.
@@ -85,9 +88,12 @@ pub(crate) struct Voter<'a> {
     thresh_sq: Scalar,
     vote_pos: bool,
     vote_neg: bool,
+    /// [`Tilt::matrix`].
+    tilt: Option<[Scalar; 3]>,
 }
 
-/// A voting pixel: position, unit gradient direction, gradient magnitude.
+/// A voting pixel: position, direction of its votes per pixel of radius (the unit
+/// gradient, unless tilted), gradient magnitude.
 #[derive(Clone, Copy)]
 struct Source {
     x: u32,
@@ -167,7 +173,14 @@ impl<'a> Voter<'a> {
             thresh_sq: gradient_threshold * gradient_threshold,
             vote_pos: polarity.votes_positive(),
             vote_neg: polarity.votes_negative(),
+            tilt: None,
         }
+    }
+
+    /// Vote for the centers of ellipses; the radii are then semi-major axes.
+    pub(crate) fn tilted(mut self, tilt: &Tilt) -> Self {
+        self.tilt = tilt.matrix();
+        self
     }
 
     fn cell_row(&self, index: usize) -> CellRow {
@@ -189,11 +202,17 @@ impl<'a> Voter<'a> {
                     }
                     let mag = mag_sq.sqrt();
                     let inv_mag = mag.recip();
+                    let (mut dx, mut dy) = (gx * inv_mag, gy * inv_mag);
+                    if let Some([xx, xy, yy]) = self.tilt {
+                        let (mx, my) = (xx * dx + xy * dy, xy * dx + yy * dy);
+                        let scale = (mx * dx + my * dy).sqrt().recip();
+                        (dx, dy) = (mx * scale, my * scale);
+                    }
                     out.sources.push(Source {
                         x: x as u32,
                         y: y as u32,
-                        dx: gx * inv_mag,
-                        dy: gy * inv_mag,
+                        dx,
+                        dy,
                         mag,
                     });
                 }
@@ -308,6 +327,8 @@ fn add_overlap(
 /// cells of the module docs), then applies one Gaussian
 /// blur with `sigma = smoothing_factor * median(radii)`.
 ///
+/// With a `tilt` the radii are the mean radii of the ellipses.
+///
 /// The radii are voted in ascending order. All votes of one source pixel add
 /// the same magnitude, so the order of the radii does not change the sums.
 pub(crate) fn fused_voting_pass(
@@ -316,13 +337,16 @@ pub(crate) fn fused_voting_pass(
     gradient_threshold: Scalar,
     polarity: Polarity,
     smoothing_factor: Scalar,
+    tilt: &Tilt,
 ) -> Result<OwnedImage<Scalar>> {
     let mut accumulator = OwnedImage::<Scalar>::zeros(gradient.width(), gradient.height())?;
 
     let mut sorted = radii.to_vec();
     sorted.sort_unstable();
-    let radii_f: Vec<Scalar> = sorted.iter().map(|&r| r as Scalar).collect();
-    let voter = Voter::new(gradient, gradient_threshold, polarity);
+    // Exactly 1 without a tilt.
+    let scale = tilt.major_per_mean_radius();
+    let radii_f: Vec<Scalar> = sorted.iter().map(|&r| scale * r as Scalar).collect();
+    let voter = Voter::new(gradient, gradient_threshold, polarity).tilted(tilt);
     voter.vote(&radii_f, None, accumulator.data_mut());
 
     let median_radius = compute_median_radius(radii);
@@ -447,7 +471,14 @@ mod tests {
                 .num_threads(threads)
                 .build()
                 .unwrap()
-                .install(|| bits(&vote(&grad, &radii, 1.0, Polarity::Both)))
+                .install(|| {
+                    let mut all = bits(&vote(&grad, &radii, 1.0, Polarity::Both));
+                    let voter = Voter::new(&grad, 1.0, Polarity::Both).tilted(&Tilt::new(0.4, 0.6));
+                    let mut tilted = vec![0.0; grad.width() * grad.height()];
+                    voter.vote(&radii, None, &mut tilted);
+                    all.extend(bits(&tilted));
+                    all
+                })
         };
         let one = with(1);
         for threads in [2, 3, 8] {

@@ -5,7 +5,8 @@
 #
 # Prerequisites:
 #   - wasm-pack (cargo install wasm-pack)
-#   - mdbook    (cargo install mdbook)
+#   - mdbook and mdbook-katex, in matching versions:
+#     cargo install mdbook@0.4.52 mdbook-katex@0.9.4 --locked
 #
 # The demo has a single canonical source in `demo/`. This script builds the
 # WASM package and stages `demo/` (HTML/CSS/JS + sample images) together with
