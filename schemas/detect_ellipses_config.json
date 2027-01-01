@@ -208,7 +208,7 @@
           "const": "frst"
         },
         {
-          "description": "`rsd_response_fused`: several times faster. Needs\nmore proposals to reach all targets in strong noise; ignores\n`alpha`.",
+          "description": "`rsd_response_fused`: several times faster, and as\ngood when the sizes are known within a factor of about three. Ignores\n`alpha`.",
           "type": "string",
           "const": "rsd_fused"
         }
