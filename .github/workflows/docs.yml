@@ -34,11 +34,12 @@ jobs:
       - name: Install wasm-pack
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
-      # Install mdBook
-      - name: Install mdBook
+      # mdbook-katex renders the formulas; its version has to match that of mdBook.
+      - name: Install mdBook and mdbook-katex
         run: |
           mkdir -p "$HOME/.local/bin"
-          tag=$(curl -sSf https://api.github.com/repos/rust-lang/mdBook/releases/latest | grep '"tag_name"' | cut -d'"' -f4)
+          cargo install mdbook-katex --version 0.9.4 --locked
+          tag=v0.4.52
           curl -sSL "https://github.com/rust-lang/mdBook/releases/download/${tag}/mdbook-${tag}-x86_64-unknown-linux-gnu.tar.gz" \
             | tar -xz -C "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

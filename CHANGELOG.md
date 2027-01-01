@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `detect_ellipses` fits an ellipse to the gradient directions around each proposal, instead of
   starting from a circle. With concentric edges it reports the outermost.
 
+### Fixed
+
+- Book: formulas are rendered; they were shown as LaTeX source.
+
 ## [0.9.0] - 2026-12-30
 
 Faster voting, above all on large images. On a 4096×3000 image (Apple M4 Pro, 12
