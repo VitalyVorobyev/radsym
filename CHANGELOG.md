@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
 `detect_ellipses` finds circles at much stronger tilt: separate ones up to 66° instead of 60°, or
 70° with `RsdFused`, and dense patterns too with the new `tilts`. Results of `rsd_response_fused` and
 `rsd_response_fused_bands` are bit-identical to 0.9.0.
@@ -37,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `detect_ellipses` fits an ellipse to the gradient directions around each proposal, instead of
   starting from a circle. With concentric edges it reports the outermost.
+- `detect_ellipses` takes longer: about 20–35% on `testdata/ringgrid.png`, measured on a busy machine.
+  Very faint, strongly blurred rings can be missed that 0.9.0 found: two of about 130 on that image.
 
 ### Fixed
 
