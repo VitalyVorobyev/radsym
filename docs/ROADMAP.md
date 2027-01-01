@@ -5,6 +5,9 @@ decisions are in the [design notes](design.md), and algorithms are described in 
 [book](../book/src/SUMMARY.md). An item is done when its acceptance test is in the
 test suite.
 
+Research on ring targets that uses this library is indexed in ringgrid:
+[research wiki](https://github.com/VitalyVorobyev/ringgrid/blob/main/research/README.md).
+
 ## 1. Throughput
 
 1. Reusable-buffer detector for video and line-scan input.
