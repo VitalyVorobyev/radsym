@@ -143,12 +143,22 @@ impl Shape {
         })
     }
 
-    /// Whether the outlines differ by a few percent at most.
-    fn is_near(&self, other: &Shape) -> bool {
+    /// How far the centers are apart, squared, and how much the shape matrices differ;
+    /// both relative to the size of `other`.
+    fn difference(&self, other: &Shape) -> (f64, f64) {
         let size = other.m[0] + other.m[2];
         let moved = (self.c[0] - other.c[0]).hypot(self.c[1] - other.c[1]);
         let change = |i: usize| (self.m[i] - other.m[i]).abs();
-        moved * moved < 0.002 * size && change(0) + 2.0 * change(1) + change(2) < 0.1 * size
+        (
+            moved * moved / size,
+            (change(0) + 2.0 * change(1) + change(2)) / size,
+        )
+    }
+
+    /// Whether the outlines differ by a few percent at most.
+    fn is_near(&self, other: &Shape) -> bool {
+        let (moved, changed) = self.difference(other);
+        moved < 0.002 && changed < 0.1
     }
 
     fn ellipse(&self, center: PixelCoord) -> Option<Ellipse> {
@@ -271,16 +281,15 @@ impl Tangents {
     }
 }
 
-/// Repeat the fit on the tangents near the outline of `start`. Stops with `None` when
-/// it arrives at one of the ellipses `known`.
+/// Repeat the fit on the tangents near the outline of `start`. Also returns how much the
+/// last repetition still changed it: small if the fit has settled.
 fn follow_outline(
     tangents: &Tangents,
     start: Shape,
     window: f64,
     max_axis_ratio: f64,
-    known: &[Shape],
-) -> Option<Shape> {
-    let mut shape = start;
+) -> Option<(Shape, f64)> {
+    let (mut shape, mut last_change) = (start, f64::INFINITY);
     for band in BANDS {
         let (major, minor) = shape.axes()?;
         let half_width = f64::max(band, MIN_BAND / minor);
@@ -288,7 +297,8 @@ fn follow_outline(
         let inverse = [shape.m[2] / det, -shape.m[1] / det, shape.m[0] / det];
         let shift = shape.c[0].hypot(shape.c[1]);
         let near = (1.0 - half_width) * minor - shift;
-        let far = ((1.0 + half_width) * major + shift).min(window);
+        // May reach past the window, which can end before the far side of the outline.
+        let far = (1.0 + half_width) * major + shift;
         let mut equations = Equations::new();
         for t in tangents.between(near, far) {
             let (x, y) = (t.p[0] - shape.c[0], t.p[1] - shape.c[1]);
@@ -300,12 +310,13 @@ fn follow_outline(
                 equations.add(t, t.weight * near * near, window);
             }
         }
-        shape = equations.solve(window)?;
-        if !shape.is_plausible(window, max_axis_ratio) || known.iter().any(|k| shape.is_near(k)) {
-            return None;
-        }
+        let fitted = equations
+            .solve(window)
+            .filter(|s| s.is_plausible(window, max_axis_ratio))?;
+        let (moved, changed) = fitted.difference(&shape);
+        (shape, last_change) = (fitted, moved.sqrt() + changed);
     }
-    Some(shape)
+    Some((shape, last_change))
 }
 
 /// Different ellipses around `center` with semi-major axes of about `sizes`.
@@ -324,7 +335,8 @@ pub(super) fn ellipses_around(
     let hi = hi.min(2.0 * gradient.width().max(gradient.height()) as f64);
     let tangents = Tangents::collect(gradient, center, hi, sign as f64);
     let max_axis_ratio = max_axis_ratio as f64;
-    let mut found: Vec<Shape> = Vec::new();
+    // Different outlines, with the last change of their fit.
+    let mut found: Vec<(Shape, f64)> = Vec::new();
     // The sums run over all windows, so they have one unit.
     let mut equations = Equations::new();
     let (mut window, mut summed) = (lo.min(hi), 0);
@@ -337,14 +349,24 @@ pub(super) fn ellipses_around(
         let fitted = equations
             .solve(hi)
             .filter(|s| s.is_plausible(window, max_axis_ratio))
-            .and_then(|s| follow_outline(&tangents, s, window, max_axis_ratio, &found));
-        found.extend(fitted);
+            .and_then(|s| follow_outline(&tangents, s, window, max_axis_ratio));
+        if let Some(new) = fitted {
+            // Several windows lead to one outline: keep the fit that settled best.
+            match found.iter_mut().find(|(known, _)| new.0.is_near(known)) {
+                Some(known) if new.1 < known.1 => *known = new,
+                Some(_) => {}
+                None => found.push(new),
+            }
+        }
         if window >= hi {
             break;
         }
         window = (window * WINDOW_STEP).min(hi);
     }
-    found.iter().filter_map(|s| s.ellipse(center)).collect()
+    found
+        .iter()
+        .filter_map(|(s, _)| s.ellipse(center))
+        .collect()
 }
 
 #[cfg(test)]
@@ -390,9 +412,59 @@ mod tests {
                 let shift = 0.5 * truth.semi_minor;
                 let start = PixelCoord::new(58.4 + shift * cos, 61.7 + shift * sin);
                 let found = ellipses_around(&g, start, (8.0, 30.0), 1.0, 3.0);
-                let good = found.iter().any(|e| is_close(e, &truth));
-                assert!(good, "ratio {ratio}, direction {k}: {found:?}");
+                let good =
+                    |e: &Ellipse| is_close(e, &truth) && (e.center - truth.center).norm() < 0.3;
+                assert!(
+                    found.iter().any(good),
+                    "ratio {ratio}, direction {k}: {found:?}"
+                );
             }
+        }
+    }
+
+    /// A dark coded ring: two strokes, joined where `code` has a bit for the sector.
+    fn coded_ring(outline: &Ellipse, code: u32) -> GradientField {
+        const SS: usize = 4;
+        let (sin, cos) = outline.angle.sin_cos();
+        let is_ink = |p: PixelCoord| {
+            let d = p - outline.center;
+            let x = (d.x * cos + d.y * sin) / outline.semi_major;
+            let y = (d.y * cos - d.x * sin) / outline.semi_minor;
+            let sector = ((y.atan2(x) / std::f32::consts::TAU + 0.5) * 16.0) as u32 % 16;
+            match x.hypot(y) {
+                r if (0.49..0.7).contains(&r) || (0.79..1.0).contains(&r) => true,
+                r => (0.7..0.79).contains(&r) && code >> sector & 1 == 1,
+            }
+        };
+        let data: Vec<f32> = (0..SIZE * SIZE)
+            .map(|i| {
+                let sub = |k: usize| (k as f32 + 0.5) / SS as f32 - 0.5;
+                let (x, y) = ((i % SIZE) as f32, (i / SIZE) as f32);
+                let points =
+                    (0..SS * SS).map(|k| PixelCoord::new(x + sub(k % SS), y + sub(k / SS)));
+                200.0 - 150.0 * points.filter(|&p| is_ink(p)).count() as f32 / (SS * SS) as f32
+            })
+            .collect();
+        sobel_gradient(&ImageView::from_slice(&data, SIZE, SIZE).unwrap()).unwrap()
+    }
+
+    /// Several windows lead to the outline of a coded ring, and not all of their fits have
+    /// settled. The best one counts, not the first.
+    #[test]
+    fn the_settled_one_of_equal_outlines_is_kept() {
+        for (code, k) in [0xa3c1, 0x1234]
+            .into_iter()
+            .flat_map(|c| (0..12).map(move |k| (c, k)))
+        {
+            let truth = Ellipse::new(PixelCoord::new(58.4, 61.7), 24.0, 12.0, 0.3 * k as f32);
+            let g = coded_ring(&truth, code);
+            let found = ellipses_around(&g, truth.center, (0.7 * 24.0, 1.4 * 24.0), 1.0, 3.0);
+            let error = |e: &Ellipse| (e.semi_major - truth.semi_major).abs();
+            let best = found.iter().map(error).fold(f32::INFINITY, f32::min);
+            assert!(
+                best < 0.1,
+                "code {code:#x}, direction {k}: off by {best:.2}, {found:?}"
+            );
         }
     }
 
