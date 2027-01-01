@@ -16,7 +16,7 @@ use radsym::propose::rsd::RsdConfig;
 use radsym::{
     Ellipse, EllipseRefineAdvanced, EllipseRefineConfig, OwnedImage, PixelCoord, Polarity,
     Proposal, RefinementResult, RefinementStatus, ResponseMap, ScoringConfig, extract_proposals,
-    refine_ellipse, rsd_response, score_ellipse_support, suppress_proposals_by_distance,
+    refine_ellipse, rsd_response_fused, score_ellipse_support, suppress_proposals_by_distance,
 };
 
 /// Rings whose outer ellipse scores less are dropped, as in `detect_ellipses`.
@@ -150,7 +150,7 @@ pub fn detect_outer_candidates(
     outer_hint: f32,
     max_candidates: usize,
 ) -> Vec<Proposal> {
-    let response = rsd_response(gradient, &outer_rsd_config(outer_hint)).unwrap();
+    let response = rsd_response_fused(gradient, &outer_rsd_config(outer_hint)).unwrap();
     outer_candidates(&response, outer_hint, max_candidates)
 }
 
@@ -214,7 +214,7 @@ pub fn detect_rings(
         sobel_gradient(&image.view()).unwrap()
     });
     let response = timed(&mut cost.voting, || {
-        rsd_response(&gradient, &outer_rsd_config(outer_hint)).unwrap()
+        rsd_response_fused(&gradient, &outer_rsd_config(outer_hint)).unwrap()
     });
     let proposals = timed(&mut cost.extract, || {
         outer_candidates(&response, outer_hint, max_rings)

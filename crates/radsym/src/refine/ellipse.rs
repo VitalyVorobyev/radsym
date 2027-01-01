@@ -77,10 +77,13 @@ pub struct EllipseRefineConfig {
     #[cfg_attr(feature = "schemars", schemars(extend("x-unit" = "px")))]
     pub convergence_tol: Scalar,
     /// Maximum allowed center shift from the original seed, as a fraction of the seed
-    /// radius; must be > 0.
+    /// radius; must be > 0. [`detect_ellipses`](crate::detect_ellipses) instead accepts
+    /// every ellipse that contains its proposal.
     #[cfg_attr(feature = "schemars", schemars(extend("exclusiveMinimum" = 0.0)))]
     pub max_center_shift_fraction: Scalar,
-    /// Maximum allowed ellipse axis ratio; must be at least 1.
+    /// Maximum allowed ellipse axis ratio (major by minor axis); must be at least 1. A
+    /// circle seen at 70° has a ratio of 2.9. A higher limit accepts more elongated
+    /// clutter, such as rectangles.
     #[cfg_attr(feature = "schemars", schemars(range(min = 1.0)))]
     pub max_axis_ratio: Scalar,
     /// Advanced edge-acquisition and sampling knobs.
@@ -194,7 +197,7 @@ impl Default for EllipseRefineConfig {
             max_iterations: 5,
             convergence_tol: 0.1,
             max_center_shift_fraction: 0.4,
-            max_axis_ratio: 2.5,
+            max_axis_ratio: 3.0,
             advanced: EllipseRefineAdvanced::default(),
         }
     }

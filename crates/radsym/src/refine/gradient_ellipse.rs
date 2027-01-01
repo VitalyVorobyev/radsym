@@ -346,3 +346,88 @@ pub(super) fn ellipses_around(
     }
     found.iter().filter_map(|s| s.ellipse(center)).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::gradient::sobel_gradient;
+    use crate::core::image_view::ImageView;
+
+    const SIZE: usize = 120;
+
+    /// Dark (30) ellipses on a bright (180) ground with soft edges.
+    fn gradient(ellipses: &[Ellipse]) -> GradientField {
+        let data: Vec<f32> = (0..SIZE * SIZE)
+            .map(|i| {
+                let p = PixelCoord::new((i % SIZE) as f32, (i / SIZE) as f32);
+                let inside = |e: &Ellipse| {
+                    let (sin, cos) = e.angle.sin_cos();
+                    let d = p - e.center;
+                    let x = (d.x * cos + d.y * sin) / e.semi_major;
+                    let y = (d.y * cos - d.x * sin) / e.semi_minor;
+                    ((1.0 - x.hypot(y)) * e.semi_minor + 0.5).clamp(0.0, 1.0)
+                };
+                180.0 - 150.0 * ellipses.iter().map(inside).fold(0.0, f32::max)
+            })
+            .collect();
+        sobel_gradient(&ImageView::from_slice(&data, SIZE, SIZE).unwrap()).unwrap()
+    }
+
+    /// Close enough for the fit to the edge, which reaches about a pixel.
+    fn is_close(found: &Ellipse, truth: &Ellipse) -> bool {
+        (found.center - truth.center).norm() < 1.0
+            && (found.semi_major - truth.semi_major).abs() < 1.0
+            && (found.semi_minor - truth.semi_minor).abs() < 1.0
+    }
+
+    #[test]
+    fn finds_an_ellipse_from_off_its_center() {
+        for ratio in [1.0f32, 0.6, 0.35] {
+            let truth = Ellipse::new(PixelCoord::new(58.4, 61.7), 24.0, 24.0 * ratio, 0.6);
+            let g = gradient(&[truth]);
+            for k in 0..8 {
+                let (sin, cos) = (0.8 * k as f32).sin_cos();
+                let shift = 0.5 * truth.semi_minor;
+                let start = PixelCoord::new(58.4 + shift * cos, 61.7 + shift * sin);
+                let found = ellipses_around(&g, start, (8.0, 30.0), 1.0, 3.0);
+                let good = found.iter().any(|e| is_close(e, &truth));
+                assert!(good, "ratio {ratio}, direction {k}: {found:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_neighbor_does_not_pull_the_ellipse() {
+        let truth = Ellipse::new(PixelCoord::new(40.2, 59.8), 18.0, 12.0, 1.4);
+        let neighbor = Ellipse::new(PixelCoord::new(70.5, 60.3), 18.0, 12.0, 1.4);
+        let g = gradient(&[truth, neighbor]);
+        let found = ellipses_around(&g, PixelCoord::new(41.0, 60.0), (9.0, 24.0), 1.0, 3.0);
+        assert!(found.iter().any(|e| is_close(e, &truth)), "{found:?}");
+    }
+
+    #[test]
+    fn nothing_comes_from_no_edge_a_line_or_the_other_polarity() {
+        let middle = PixelCoord::new(60.0, 60.0);
+        let around = |g: &GradientField, sign| ellipses_around(g, middle, (6.0, 30.0), sign, 3.0);
+        assert!(around(&gradient(&[]), 1.0).is_empty());
+
+        let step: Vec<f32> = (0..SIZE * SIZE)
+            .map(|i| if i % SIZE > 70 { 200.0 } else { 20.0 })
+            .collect();
+        let step = sobel_gradient(&ImageView::from_slice(&step, SIZE, SIZE).unwrap()).unwrap();
+        assert!(around(&step, 1.0).is_empty());
+
+        let disc = gradient(&[Ellipse::new(middle, 20.0, 14.0, 0.0)]);
+        assert!(!around(&disc, 1.0).is_empty());
+        assert!(around(&disc, -1.0).is_empty());
+    }
+
+    /// Windows that leave the image, or start outside of it.
+    #[test]
+    fn the_image_border_is_safe() {
+        let g = gradient(&[Ellipse::new(PixelCoord::new(3.0, 110.0), 30.0, 20.0, 0.3)]);
+        for (x, y) in [(0.0, 0.0), (119.4, 119.4), (2.0, 111.0), (-9.0, 130.0)] {
+            ellipses_around(&g, PixelCoord::new(x, y), (3.0, 500.0), 1.0, 3.0);
+        }
+    }
+}

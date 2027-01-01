@@ -14,8 +14,9 @@ use crate::core::scalar::Scalar;
 use crate::diagnostics::detection::{DetectionDiagnostics, RejectedProposal, RejectionReason};
 use crate::propose::extract::extract_proposals;
 use crate::propose::frst::{FrstConfig, FrstTuning, frst_response};
-use crate::propose::rsd::{RsdConfig, rsd_response, rsd_response_fused};
+use crate::propose::rsd::{RsdConfig, rsd_response_fused_tilted};
 use crate::propose::seed::Proposal;
+use crate::propose::tilt::Tilt;
 use crate::refine::circle::{CircleRefineConfig, refine_circle_with_polarity};
 use crate::refine::ellipse::{EllipseRefineConfig, find_ellipse};
 use crate::refine::result::{RefinementResult, RefinementStatus, Uncertainty};
@@ -35,10 +36,8 @@ pub enum Proposer {
     /// [`frst_response`]: the most selective, and the default.
     #[default]
     Frst,
-    /// [`rsd_response`]: magnitude votes only; ignores
-    /// [`alpha`](FrstTuning::alpha).
-    Rsd,
-    /// [`rsd_response_fused`]: faster, but its peaks can lie elsewhere; ignores
+    /// [`rsd_response_fused`](crate::rsd_response_fused): several times faster. Needs
+    /// more proposals to reach all targets in strong noise; ignores
     /// [`alpha`](FrstTuning::alpha).
     RsdFused,
 }
@@ -288,16 +287,31 @@ pub type EllipseDetection = Detection<Ellipse>;
 pub struct DetectEllipsesConfig {
     /// How to find and accept candidates. `radii` and `radius_hint` are mean radii
     /// of the ellipses; `advanced.refinement` is not used.
+    ///
+    /// Without `tilts`, let the radii start at the smallest semi-minor axis:
+    /// larger votes from the flat sides of an ellipse miss its center.
     pub search: DetectCirclesConfig,
     /// Ellipse refinement, including the largest accepted axis ratio.
     pub refinement: EllipseRefineConfig,
+    /// Tilts to vote for, each at the price of one vote. Needs
+    /// [`Proposer::RsdFused`]. Empty (the default) votes for circles, which also finds
+    /// separate ellipses; see [`rsd_response_fused_tilted`] for when that is not
+    /// enough.
+    pub tilts: Vec<Tilt>,
 }
 
 impl DetectEllipsesConfig {
     /// Validate this configuration.
     pub fn validate(&self) -> Result<()> {
         self.search.validate()?;
-        self.refinement.validate()
+        self.refinement.validate()?;
+        self.tilts.iter().try_for_each(Tilt::validate)?;
+        if !self.tilts.is_empty() && self.search.proposer != Proposer::RsdFused {
+            return Err(crate::core::error::RadSymError::InvalidConfig {
+                reason: "tilts need the rsd_fused proposer",
+            });
+        }
+        Ok(())
     }
 }
 
@@ -306,6 +320,7 @@ impl From<DetectCirclesConfig> for DetectEllipsesConfig {
         Self {
             search,
             refinement: EllipseRefineConfig::default(),
+            tilts: Vec::new(),
         }
     }
 }
@@ -397,6 +412,7 @@ pub fn detect_circles_with_diagnostics<P: SourcePixel>(
     run_detection(
         image,
         config,
+        &[],
         |gradient, circle| {
             let refinement = &config.advanced.refinement;
             refine_circle_with_polarity(gradient, circle, config.polarity, refinement)
@@ -410,8 +426,9 @@ pub fn detect_circles_with_diagnostics<P: SourcePixel>(
 
 /// Detect ellipses, such as circles seen at an angle.
 ///
-/// The same pipeline as [`detect_circles`], but every proposal is refined and
-/// scored as an ellipse.
+/// The same pipeline as [`detect_circles`], but an ellipse is fitted to the gradient
+/// around every proposal, and then to its edge. The center of the ellipse is not
+/// quite the image of the circle's center, unless the camera is far away.
 ///
 /// # Example
 ///
@@ -447,7 +464,11 @@ pub fn detect_ellipses_with_diagnostics<P: SourcePixel>(
     config: &DetectEllipsesConfig,
 ) -> Result<(Vec<EllipseDetection>, DetectionDiagnostics)> {
     config.validate()?;
-    let DetectEllipsesConfig { search, refinement } = config;
+    let DetectEllipsesConfig {
+        search,
+        refinement,
+        tilts,
+    } = config;
     // The radii are not empty.
     let radii = (
         search.radii.iter().min().map_or(0.0, |&r| r as Scalar),
@@ -456,6 +477,7 @@ pub fn detect_ellipses_with_diagnostics<P: SourcePixel>(
     run_detection(
         image,
         search,
+        tilts,
         |gradient, circle| {
             let scoring = &search.advanced.scoring;
             find_ellipse(
@@ -519,6 +541,7 @@ fn map_in_order<I: Sync, O: Send>(items: &[I], f: impl Fn(&I) -> O + Sync + Send
 fn run_detection<P: SourcePixel, T: Shape>(
     image: &ImageView<'_, P>,
     config: &DetectCirclesConfig,
+    tilts: &[Tilt],
     refine: impl Fn(&GradientField, &Circle) -> Result<RefinementResult<T>> + Sync,
     score: impl Fn(&GradientField, &T, Scalar) -> SupportScoreBreakdown + Sync,
 ) -> Result<(Vec<Detection<T>>, DetectionDiagnostics)> {
@@ -534,8 +557,14 @@ fn run_detection<P: SourcePixel, T: Shape>(
 
     let response = match config.proposer {
         Proposer::Frst => frst_response(&gradient, &config.frst_config())?,
-        Proposer::Rsd => rsd_response(&gradient, &config.rsd_config())?,
-        Proposer::RsdFused => rsd_response_fused(&gradient, &config.rsd_config())?,
+        Proposer::RsdFused => {
+            let tilts = if tilts.is_empty() {
+                &[Tilt::NONE]
+            } else {
+                tilts
+            };
+            rsd_response_fused_tilted(&gradient, &config.rsd_config(), tilts)?
+        }
     };
 
     let mut proposals = extract_proposals(&response, &config.advanced.nms, config.polarity);

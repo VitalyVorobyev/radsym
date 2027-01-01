@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use radsym::{
-    DetectCirclesConfig, DetectEllipsesConfig, Ellipse, ImageView, Polarity, Proposer,
+    DetectCirclesConfig, DetectEllipsesConfig, Ellipse, ImageView, Polarity, Proposer, Tilt,
     detect_ellipses_with_diagnostics,
 };
 
@@ -147,13 +147,19 @@ fn run(
 
 type Setup = fn(DetectCirclesConfig) -> DetectEllipsesConfig;
 
+fn fused(search: DetectCirclesConfig, max_axis_ratio: f32) -> DetectEllipsesConfig {
+    let mut config: DetectEllipsesConfig = search.proposer(Proposer::RsdFused).into();
+    config.refinement.max_axis_ratio = max_axis_ratio;
+    config
+}
+
 const SETUPS: [(&str, Setup); 4] = [
     ("frst", |c| c.proposer(Proposer::Frst).into()),
-    ("rsd", |c| c.proposer(Proposer::Rsd).into()),
     ("fused", |c| c.proposer(Proposer::RsdFused).into()),
-    ("fused, ratio 4", |c| {
-        let mut config: DetectEllipsesConfig = c.proposer(Proposer::RsdFused).into();
-        config.refinement.max_axis_ratio = 4.0;
+    ("fused, limit 4", |c| fused(c, 4.0)),
+    ("7 tilts, limit 4", |c| {
+        let mut config = fused(c, 4.0);
+        config.tilts = Tilt::all_directions(0.45, 6);
         config
     }),
 ];

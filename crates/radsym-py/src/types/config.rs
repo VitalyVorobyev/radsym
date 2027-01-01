@@ -339,7 +339,7 @@ impl PyCircleRefineConfig {
 ///     normal_search_half_width: Half-width of the normal search window. Default: 6.0.
 ///     min_inlier_coverage: Minimum inlier sector coverage. Default: 0.6.
 ///     max_center_shift_fraction: Maximum center shift from the seed as a radius fraction. Default: 0.4.
-///     max_axis_ratio: Maximum allowed ellipse axis ratio. Default: 2.5.
+///     max_axis_ratio: Maximum allowed ellipse axis ratio. Default: 3.
 ///     patch_radius: Half-size of the patch that stabilizes the seed center. Default: 12.
 #[pyclass(name = "EllipseRefineConfig")]
 #[derive(Clone)]
@@ -360,7 +360,7 @@ impl PyEllipseRefineConfig {
         normal_search_half_width=6.0,
         min_inlier_coverage=0.6,
         max_center_shift_fraction=0.4,
-        max_axis_ratio=2.5,
+        max_axis_ratio=3.0,
         patch_radius=12
     ))]
     fn new(
@@ -738,8 +738,8 @@ impl PyRadialCenterConfig {
 ///     radii: Optional candidate FRST voting radii in pixels. Takes precedence
 ///         over ``frst.radii`` when set; otherwise the radii of ``frst`` (or the
 ///         defaults) are used. Keyword-only. Default: ``None``.
-///     proposer: Voting algorithm — ``"frst"``, ``"rsd"`` or ``"rsd_fused"``. The
-///         fused one is faster, but its peaks can lie elsewhere. Keyword-only. Default: ``"frst"``.
+///     proposer: Voting algorithm — ``"frst"`` or the several times faster ``"rsd_fused"``,
+///         which needs more proposals in strong noise. Keyword-only. Default: ``"frst"``.
 #[pyclass(name = "DetectCirclesConfig")]
 #[derive(Clone)]
 pub struct PyDetectCirclesConfig {
@@ -881,7 +881,7 @@ impl PyDetectCirclesConfig {
         gradient_operator_to_str(self.inner.gradient_operator)
     }
 
-    /// Voting algorithm: ``"frst"``, ``"rsd"``, or ``"rsd_fused"``.
+    /// Voting algorithm: ``"frst"`` or ``"rsd_fused"``.
     #[getter]
     fn proposer(&self) -> &'static str {
         proposer_to_str(self.inner.proposer)
@@ -901,3 +901,52 @@ use crate::convert::{
     gradient_operator_from_str, gradient_operator_to_str, polarity_from_str, polarity_to_str,
     proposer_from_str, proposer_to_str,
 };
+
+/// How circles look on a tilted plane: as ellipses of one axis ratio and direction.
+///
+/// Args:
+///     axis_ratio: Minor axis divided by major axis, in (0, 1].
+///     angle: Direction of the major axis in radians. Default: 0.
+#[pyclass(name = "Tilt", from_py_object)]
+#[derive(Clone)]
+pub struct PyTilt {
+    pub inner: radsym::Tilt,
+}
+
+#[pymethods]
+impl PyTilt {
+    #[new]
+    #[pyo3(signature = (axis_ratio, angle=0.0))]
+    fn new(axis_ratio: f32, angle: f32) -> PyResult<Self> {
+        let inner = radsym::Tilt::new(axis_ratio, angle);
+        inner.validate().map_err(crate::error::to_pyerr)?;
+        Ok(Self { inner })
+    }
+
+    /// No tilt, and ``directions`` tilts of ``axis_ratio`` in evenly spaced
+    /// directions: for targets whose tilt is not known.
+    #[staticmethod]
+    fn all_directions(axis_ratio: f32, directions: usize) -> PyResult<Vec<Self>> {
+        Self::new(axis_ratio, 0.0)?;
+        Ok(radsym::Tilt::all_directions(axis_ratio, directions)
+            .into_iter()
+            .map(|inner| Self { inner })
+            .collect())
+    }
+
+    /// Minor axis divided by major axis.
+    #[getter]
+    fn axis_ratio(&self) -> f32 {
+        self.inner.axis_ratio
+    }
+
+    /// Direction of the major axis in radians.
+    #[getter]
+    fn angle(&self) -> f32 {
+        self.inner.angle
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Tilt({}, {})", self.inner.axis_ratio, self.inner.angle)
+    }
+}

@@ -80,7 +80,7 @@ def main() -> int:
     gradient = timed_call(metrics, "sobel_gradient", radsym.sobel_gradient, image)
     if args.detector == "rsd":
         response = timed_call(
-            metrics, "rsd_response", radsym.rsd_response, gradient,
+            metrics, "rsd_response_fused", radsym.rsd_response_fused, gradient,
             radsym.RsdConfig(radii=radii, gradient_threshold=2.0, polarity=args.polarity, smoothing_factor=0.5),
         )
     else:

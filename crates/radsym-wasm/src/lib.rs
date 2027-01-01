@@ -11,8 +11,8 @@ use radsym::diagnostics::{Colormap, response_heatmap};
 use radsym::{
     DetectCirclesConfig, DetectEllipsesConfig, EllipseRefineConfig, FrstConfig, GradientField,
     GradientOperator, ImageView, Polarity, Proposer, RefinementStatus, ResponseMap, RsdConfig,
-    Uncertainty, compute_gradient, detect_circles, detect_circles_with_diagnostics,
-    detect_ellipses, extract_proposals, frst_response, rsd_response, rsd_response_fused,
+    Tilt, Uncertainty, compute_gradient, detect_circles, detect_circles_with_diagnostics,
+    detect_ellipses, extract_proposals, frst_response, rsd_response_fused,
 };
 
 // ---------------------------------------------------------------------------
@@ -178,8 +178,7 @@ pub fn proposal_columns() -> Vec<String> {
 /// | Method | Algorithm | Description |
 /// |--------|-----------|-------------|
 /// | `frst_response` | FRST | Multi-radius with orientation accumulator |
-/// | `rsd_response` | RSD | Magnitude-only voting |
-/// | `rsd_response_fused` | RSD (fused) | Single-pass RSD; faster, different peaks |
+/// | `rsd_response_fused` | RSD | Magnitude votes at all radii in one pass; several times faster |
 ///
 /// ## Output formats
 ///
@@ -193,7 +192,6 @@ pub fn proposal_columns() -> Vec<String> {
 /// | `detect_circles_detailed_with` | `Float32Array` | 9 | same layout, for a chosen proposer |
 /// | `detect_ellipses` | `Float32Array` | 8 | `[x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]` |
 /// | `frst_response` | `Float32Array` | 1 | row-major response values |
-/// | `rsd_response` | `Float32Array` | 1 | row-major response values |
 /// | `response_heatmap` | `Uint8Array` | 4 | RGBA pixels, row-major |
 /// | `gradient_field` | `Float32Array` | 2 | `[gx, gy, ...]` per pixel |
 /// | `extract_proposals` | `Float32Array` | 3 | `[x, y, score, ...]` per proposal |
@@ -201,6 +199,7 @@ pub fn proposal_columns() -> Vec<String> {
 pub struct RadSymProcessor {
     config: DetectCirclesConfig,
     ellipse_refinement: EllipseRefineConfig,
+    tilts: Vec<Tilt>,
     gray_buf: Vec<u8>,
 }
 
@@ -220,6 +219,7 @@ impl RadSymProcessor {
         Self {
             config: DetectCirclesConfig::default(),
             ellipse_refinement: EllipseRefineConfig::default(),
+            tilts: Vec::new(),
             gray_buf: Vec::new(),
         }
     }
@@ -238,8 +238,8 @@ impl RadSymProcessor {
         })
     }
 
-    /// Replace the whole configuration, except the ellipse refinement, from a JSON
-    /// document.
+    /// Replace the whole configuration, except the ellipse refinement and the tilts,
+    /// from a JSON document.
     ///
     /// Same semantics as [`with_config_json`](Self::with_config_json): missing
     /// fields take their defaults (they do *not* keep the previous values).
@@ -266,6 +266,7 @@ impl RadSymProcessor {
         let config: DetectEllipsesConfig = parse_config_json(json).map_err(|e| js_error(&e))?;
         self.config = config.search;
         self.ellipse_refinement = config.refinement;
+        self.tilts = config.tilts;
         Ok(())
     }
 
@@ -324,7 +325,7 @@ impl RadSymProcessor {
     /// [`detect_circles_detailed`](Self::detect_circles_detailed) with a proposal
     /// algorithm other than the configured one.
     ///
-    /// `algorithm` is one of `"frst"`, `"rsd"`, or `"rsd_fused"`.
+    /// `algorithm` is `"frst"` or `"rsd_fused"`.
     pub fn detect_circles_detailed_with(
         &mut self,
         pixels: &[u8],
@@ -346,7 +347,7 @@ impl RadSymProcessor {
     /// used. The ellipse refinement is set with
     /// [`set_ellipse_config_json`](Self::set_ellipse_config_json). `max_axis_ratio`
     /// limits how elongated the ellipses may be, instead of the configured limit
-    /// (default 2.5).
+    /// (default 3).
     ///
     /// Returns a `Float32Array` with stride 8:
     /// `[x, y, semi_major, semi_minor, angle, score, center_sigma, radius_sigma, ...]`.
@@ -399,27 +400,6 @@ impl RadSymProcessor {
         Ok(js_sys::Float32Array::from(data))
     }
 
-    /// Compute the RSD response map (multi-radius, magnitude-only voting).
-    ///
-    /// About as fast as FRST, with lower discrimination. Returns a
-    /// `Float32Array` of length `width * height` (row-major).
-    pub fn rsd_response(
-        &mut self,
-        pixels: &[u8],
-        width: usize,
-        height: usize,
-    ) -> Result<js_sys::Float32Array, JsValue> {
-        rgba_to_gray(pixels, width, height, &mut self.gray_buf)?;
-        let view = ImageView::from_slice(&self.gray_buf, width, height).map_err(to_js_err)?;
-        let gradient = compute_gradient(&view, self.config.gradient_operator).map_err(to_js_err)?;
-
-        let rsd_cfg = self.rsd_config();
-        let response = rsd_response(&gradient, &rsd_cfg).map_err(to_js_err)?;
-
-        let data = response.response().data();
-        Ok(js_sys::Float32Array::from(data))
-    }
-
     /// Compute the fused RSD response map (single-pass multi-radius voting).
     ///
     /// Returns a `Float32Array` of length `width * height` (row-major).
@@ -444,7 +424,7 @@ impl RadSymProcessor {
 
     /// Compute a colorized response heatmap.
     ///
-    /// `algorithm` must be one of `"frst"`, `"rsd"`, or `"rsd_fused"`.
+    /// `algorithm` must be `"frst"` or `"rsd_fused"`.
     /// `colormap` must be one of `"jet"`, `"hot"`, or `"magma"`.
     ///
     /// Returns a `Uint8Array` of RGBA pixels (length `width * height * 4`).
@@ -472,7 +452,7 @@ impl RadSymProcessor {
 
     /// Extract seed proposals via NMS from a response map.
     ///
-    /// `algorithm` must be one of `"frst"`, `"rsd"`, or `"rsd_fused"`.
+    /// `algorithm` must be `"frst"` or `"rsd_fused"`.
     ///
     /// Returns a `Float32Array` with stride 3: `[x, y, score, ...]` per
     /// proposal, sorted by descending score.
@@ -628,7 +608,7 @@ impl RadSymProcessor {
         Ok(())
     }
 
-    /// Set the voting algorithm of the detection methods: `"frst"`, `"rsd"`, or
+    /// Set the voting algorithm of the detection methods: `"frst"` or
     /// `"rsd_fused"`. Default: `"frst"`.
     pub fn set_proposer(&mut self, algorithm: &str) -> Result<(), JsValue> {
         self.config.proposer = parse_proposer(algorithm)?;
@@ -668,6 +648,7 @@ impl RadSymProcessor {
     fn ellipse_config(&self) -> DetectEllipsesConfig {
         let mut config = DetectEllipsesConfig::from(self.config.clone());
         config.refinement = self.ellipse_refinement.clone();
+        config.tilts = self.tilts.clone();
         config
     }
 
@@ -678,7 +659,6 @@ impl RadSymProcessor {
     ) -> Result<ResponseMap, JsValue> {
         match proposer {
             Proposer::Frst => frst_response(gradient, &self.frst_config()),
-            Proposer::Rsd => rsd_response(gradient, &self.rsd_config()),
             Proposer::RsdFused => rsd_response_fused(gradient, &self.rsd_config()),
             _ => unreachable!("`parse_proposer` returns the proposers above"),
         }
@@ -719,10 +699,9 @@ fn rsd_config(config: &DetectCirclesConfig) -> RsdConfig {
 fn parse_proposer(name: &str) -> Result<Proposer, JsValue> {
     match name {
         "frst" => Ok(Proposer::Frst),
-        "rsd" => Ok(Proposer::Rsd),
         "rsd_fused" => Ok(Proposer::RsdFused),
         _ => Err(JsValue::from_str(&format!(
-            "unknown algorithm \"{name}\": expected \"frst\", \"rsd\", or \"rsd_fused\""
+            "unknown algorithm \"{name}\": expected \"frst\" or \"rsd_fused\""
         ))),
     }
 }
@@ -787,7 +766,7 @@ mod tests {
         assert_eq!(gray, (0..=255).collect::<Vec<u8>>());
     }
 
-    const PROPOSERS: [Proposer; 3] = [Proposer::Frst, Proposer::Rsd, Proposer::RsdFused];
+    const PROPOSERS: [Proposer; 2] = [Proposer::Frst, Proposer::RsdFused];
 
     /// Two discs of radius 10, at (40, 40) and (120, 60) in a 160x100 image.
     fn two_discs() -> Vec<u8> {
@@ -913,7 +892,8 @@ mod tests {
     #[test]
     fn ellipse_config_json_shares_the_search() {
         let mut p = RadSymProcessor::new();
-        let json = r#"{"search": {"radii": [6]}, "refinement": {"max_axis_ratio": 4.0}}"#;
+        let json = r#"{"search": {"radii": [6]}, "refinement": {"max_axis_ratio": 4.0},
+            "tilts": [{"axis_ratio": 0.5, "angle": 0.25}]}"#;
         p.set_ellipse_config_json(json).unwrap();
         p.set_radii(&[7]);
         p.set_config_json(r#"{"radii": [8]}"#).unwrap();
@@ -922,5 +902,6 @@ mod tests {
         assert_eq!(value["search"]["radii"], serde_json::json!([8]));
         assert_eq!(value["refinement"]["max_axis_ratio"], 4.0);
         assert_eq!(value["refinement"]["max_iterations"], 5);
+        assert_eq!(value["tilts"][0]["angle"], 0.25);
     }
 }

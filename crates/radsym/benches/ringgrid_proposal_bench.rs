@@ -14,8 +14,7 @@ use radsym::core::nms::{NmsConfig, non_maximum_suppression};
 use radsym::propose::extract::{ResponseMap, extract_proposals};
 #[cfg(feature = "image-io")]
 use radsym::propose::rsd::{
-    RsdBand, RsdBandsConfig, RsdConfig, rsd_response, rsd_response_fused, rsd_response_fused_bands,
-    rsd_response_single,
+    RsdBand, RsdBandsConfig, RsdConfig, rsd_response_fused, rsd_response_fused_bands,
 };
 #[cfg(feature = "image-io")]
 use radsym::{Polarity, load_grayscale, scharr_gradient};
@@ -24,8 +23,6 @@ use radsym::{Polarity, load_grayscale, scharr_gradient};
 struct BenchFixture {
     gradient: radsym::core::gradient::GradientField,
     response: ResponseMap,
-    single_vote_only: RsdConfig,
-    single_smoothed: RsdConfig,
     multi_vote_only: RsdConfig,
     multi_radius: RsdConfig,
     nms: NmsConfig,
@@ -38,10 +35,9 @@ fn ringgrid_path() -> PathBuf {
         .join("ringgrid.png")
 }
 
-/// The smallest-effort smoothing the config accepts: `smoothing_factor` must be > 0, and both
-/// RSD paths skip the blur when `sigma = smoothing_factor * radius` is at most 0.5. At radius 22
-/// (and median radius 22 for 18..=26) this gives sigma 0.44, so the "vote only" cases time the
-/// voting pass alone.
+/// The smallest-effort smoothing the config accepts: `smoothing_factor` must be > 0, and the
+/// blur is skipped when `sigma = smoothing_factor * median radius` is at most 0.5. At median
+/// radius 22 this gives sigma 0.44, so the "vote only" case times the voting pass alone.
 #[cfg(feature = "image-io")]
 const VOTE_ONLY_SMOOTHING: f32 = 0.02;
 
@@ -51,16 +47,6 @@ fn build_fixture() -> BenchFixture {
     let gradient = sobel_gradient(&image.view()).unwrap();
 
     let radii = vec![18, 20, 22, 24, 26];
-    let mut single_vote_only = RsdConfig::default();
-    single_vote_only.radii = vec![22];
-    single_vote_only.gradient_threshold = 2.0;
-    single_vote_only.polarity = Polarity::Dark;
-    single_vote_only.smoothing_factor = VOTE_ONLY_SMOOTHING;
-    let mut single_smoothed = RsdConfig::default();
-    single_smoothed.radii = vec![22];
-    single_smoothed.gradient_threshold = 2.0;
-    single_smoothed.polarity = Polarity::Dark;
-    single_smoothed.smoothing_factor = 0.5;
     let mut multi_vote_only = RsdConfig::default();
     multi_vote_only.radii = vec![18, 20, 22, 24, 26];
     multi_vote_only.gradient_threshold = 2.0;
@@ -72,7 +58,7 @@ fn build_fixture() -> BenchFixture {
     multi_radius.polarity = Polarity::Dark;
     multi_radius.smoothing_factor = 0.5;
 
-    let response = rsd_response(&gradient, &multi_radius).unwrap();
+    let response = rsd_response_fused(&gradient, &multi_radius).unwrap();
     let mut nms = NmsConfig::default();
     nms.radius = 13;
     nms.threshold = 0.01;
@@ -81,8 +67,6 @@ fn build_fixture() -> BenchFixture {
     BenchFixture {
         gradient,
         response,
-        single_vote_only,
-        single_smoothed,
         multi_vote_only,
         multi_radius,
         nms,
@@ -94,31 +78,9 @@ fn bench_ringgrid_proposals(c: &mut Criterion) {
     let fixture = build_fixture();
     let mut group = c.benchmark_group("ringgrid_proposals");
 
-    group.bench_function("rsd_single_vote_only_ringgrid_720x540_r22", |b| {
-        b.iter(|| {
-            rsd_response_single(
-                black_box(&fixture.gradient),
-                black_box(22),
-                black_box(&fixture.single_vote_only),
-            )
-            .unwrap()
-        })
-    });
-
-    group.bench_function("rsd_single_smoothed_ringgrid_720x540_r22", |b| {
-        b.iter(|| {
-            rsd_response_single(
-                black_box(&fixture.gradient),
-                black_box(22),
-                black_box(&fixture.single_smoothed),
-            )
-            .unwrap()
-        })
-    });
-
     group.bench_function("rsd_multi_ringgrid_720x540_r18_26_n5", |b| {
         b.iter(|| {
-            rsd_response(
+            rsd_response_fused(
                 black_box(&fixture.gradient),
                 black_box(&fixture.multi_radius),
             )
@@ -128,7 +90,7 @@ fn bench_ringgrid_proposals(c: &mut Criterion) {
 
     group.bench_function("rsd_multi_vote_only_ringgrid_720x540_r18_26_n5", |b| {
         b.iter(|| {
-            rsd_response(
+            rsd_response_fused(
                 black_box(&fixture.gradient),
                 black_box(&fixture.multi_vote_only),
             )

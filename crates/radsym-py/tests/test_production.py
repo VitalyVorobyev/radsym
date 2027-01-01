@@ -125,7 +125,7 @@ def test_refinement_options_are_applied():
         radsym.refine_circle(gradient, seed, radsym.CircleRefineConfig(max_center_drift=0.0))
 
 
-@pytest.mark.parametrize("proposer", ["frst", "rsd", "rsd_fused"])
+@pytest.mark.parametrize("proposer", ["frst", "rsd_fused"])
 def test_every_proposer_finds_the_disc_once(proposer):
     y, x = np.mgrid[:96, :96]
     image = np.where(np.hypot(x - 40, y - 52) <= 12, 200, 30).astype(np.uint8)
@@ -176,6 +176,29 @@ def test_detect_ellipses_finds_a_tilted_circle():
     assert radsym.detect_ellipses(image, config, limited) == []
 
 
+def test_tilted_votes_find_a_narrow_ellipse():
+    y, x = np.mgrid[:120, :160]
+    image = np.where(np.hypot((x - 80) / 30, (y - 60) / 12) <= 1, 180, 50).astype(np.uint8)
+    tilts = radsym.Tilt.all_directions(0.4, 4)
+    assert len(tilts) == 5 and tilts[0].axis_ratio == 1
+    config = radsym.DetectCirclesConfig(
+        radii=list(range(18, 25)), polarity="bright", proposer="rsd_fused"
+    )
+    (found,) = radsym.detect_ellipses(image, config, tilts=tilts)
+    assert abs(found.hypothesis.semi_minor - 12) < 0.3
+
+    votes = radsym.RsdConfig(radii=[21], polarity="bright", smoothing_factor=0.1)
+    gradient = radsym.sobel_gradient(image)
+    response = radsym.rsd_response_fused_tilted(gradient, [radsym.Tilt(0.4)], votes)
+    peak = np.unravel_index(np.argmax(response.to_numpy()), image.shape)
+    assert np.hypot(peak[0] - 60, peak[1] - 80) < 1.5
+
+    with pytest.raises(ValueError, match="axis_ratio"):
+        radsym.Tilt(0.0)
+    with pytest.raises(ValueError, match="rsd_fused"):
+        radsym.detect_ellipses(image, tilts=tilts)
+
+
 @pytest.mark.parametrize("shape", ["circles", "ellipses"])
 def test_diagnostics_account_for_every_proposal(shape):
     image = np.random.default_rng(1).normal(60, 8, (96, 96)) + disk(cx=40, hi=100)
@@ -214,7 +237,7 @@ def test_configs_return_what_they_were_given(name):
         for key, value in {
             "radii": [7, 9],
             "polarity": "dark",
-            "proposer": "rsd",
+            "proposer": "rsd_fused",
             "gradient_operator": "scharr",
             "roi": (1, 2, 30, 40),
         }.items()

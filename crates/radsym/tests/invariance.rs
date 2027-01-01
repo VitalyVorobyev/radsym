@@ -60,7 +60,7 @@ fn assert_same_shapes(expected: &[(f32, f32, f32)], actual: &[(f32, f32, f32)], 
 }
 
 fn for_each_case(check: impl Fn(&[u8], Proposer, &[CircleDetection], &str)) {
-    for proposer in [Proposer::Frst, Proposer::Rsd, Proposer::RsdFused] {
+    for proposer in [Proposer::Frst, Proposer::RsdFused] {
         for seed in 1..=8 {
             let data = random_scene(seed);
             let found = detect(&data, SIZE, proposer);
@@ -134,4 +134,29 @@ fn mirroring_the_image_mirrors_the_detections() {
             what,
         );
     });
+}
+
+/// The fits of `detect_ellipses` run in parallel, its output does not show it.
+#[cfg(feature = "rayon")]
+#[test]
+fn ellipses_do_not_depend_on_the_thread_count() {
+    use radsym::{DetectEllipsesConfig, Tilt, detect_ellipses};
+
+    let data = random_scene(3);
+    let image = ImageView::from_slice(&data, SIZE, SIZE).unwrap();
+    let search = DetectCirclesConfig::for_radii(8..=24).proposer(Proposer::RsdFused);
+    let mut config = DetectEllipsesConfig::from(search);
+    config.tilts = Tilt::all_directions(0.5, 3);
+    let with = |threads| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(|| format!("{:?}", detect_ellipses(&image, &config).unwrap()))
+    };
+    let one = with(1);
+    assert!(one.contains("Converged"));
+    for threads in [2, 8] {
+        assert_eq!(one, with(threads), "{threads} threads");
+    }
 }

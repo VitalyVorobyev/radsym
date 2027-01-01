@@ -58,9 +58,11 @@ pub use crate::core::polarity::Polarity;
 pub use crate::propose::extract::{ResponseMap, extract_proposals};
 pub use crate::propose::frst::{FrstConfig, frst_response};
 pub use crate::propose::rsd::{
-    RsdBand, RsdBandsConfig, RsdConfig, rsd_response, rsd_response_fused, rsd_response_fused_bands,
+    RsdBand, RsdBandsConfig, RsdConfig, rsd_response_fused, rsd_response_fused_bands,
+    rsd_response_fused_tilted,
 };
 pub use crate::propose::seed::Proposal;
+pub use crate::propose::tilt::Tilt;
 
 // Support scoring
 pub use crate::support::score::{

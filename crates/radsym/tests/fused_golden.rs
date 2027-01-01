@@ -8,8 +8,9 @@
 use radsym::core::gradient::{GradientField, sobel_gradient};
 use radsym::propose::rsd::{
     RsdBand, RsdBandsConfig, RsdConfig, rsd_response_fused, rsd_response_fused_bands,
+    rsd_response_fused_tilted,
 };
-use radsym::{ImageView, Polarity};
+use radsym::{ImageView, Polarity, Tilt};
 
 /// Deterministic test scene: a jittered grid of dark rings on a bright,
 /// noisy background, non-square so row/column mix-ups show up.
@@ -121,6 +122,18 @@ fn rsd_fused_matches_recorded_bits() {
         }
     }
     assert!(failures.is_empty(), "hash mismatch: {failures:?}");
+}
+
+/// The largest response over circles and a tilt. The sine and cosine of other angles
+/// than 0 may differ in the last bit between platforms.
+#[test]
+fn rsd_fused_tilted_matches_recorded_bits() {
+    let cfg = rsd((4..=30).collect(), 2.0, Polarity::Both, 0.3);
+    let tilts = [Tilt::NONE, Tilt::new(0.5, 0.0)];
+    let response = rsd_response_fused_tilted(&gradient(), &cfg, &tilts).unwrap();
+    let got = hash(response.response().data());
+    println!("{got:#018x}");
+    assert_eq!(got, 0x6ce9e34274fa3c5f);
 }
 
 /// One band of at most 16 radii is one segment: the bits of the fused pass.

@@ -217,33 +217,8 @@ fn frst_response_homography_py(
     Ok(PyRectifiedResponseMap { inner: response })
 }
 
-/// Compute the RSD (Radial Symmetry Detector) response map.
-///
-/// Args:
-///     gradient: GradientField from ``sobel_gradient``.
-///     config: Optional RsdConfig. Uses defaults if None.
-///
-/// Returns:
-///     ResponseMap: response accumulator.
-#[pyfunction]
-#[pyo3(name = "rsd_response", signature = (gradient, config=None))]
-fn rsd_response_py(
-    py: Python<'_>,
-    gradient: &PyGradientField,
-    config: Option<&PyRsdConfig>,
-) -> PyResult<PyResponseMap> {
-    let gradient = &gradient.inner;
-    let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
-    let response = py
-        .detach(|| radsym::rsd_response(gradient, &cfg))
-        .map_err(to_pyerr)?;
-    Ok(PyResponseMap { inner: response })
-}
-
-/// Compute a fused multi-radius RSD response map in a single pixel pass.
-///
-/// Faster than ``rsd_response`` when testing many radii. Uses a single
-/// image pass and a single Gaussian blur.
+/// Compute the RSD (Radial Symmetry Detector) response map: magnitude votes at all
+/// radii in a single pass. Several times faster than ``frst_response``.
 #[pyfunction]
 #[pyo3(name = "rsd_response_fused", signature = (gradient, config=None))]
 fn rsd_response_fused_py(
@@ -259,10 +234,36 @@ fn rsd_response_fused_py(
     Ok(PyResponseMap { inner: response })
 }
 
+/// ``rsd_response_fused`` for circles on tilted planes, which are ellipses in the image.
+///
+/// Args:
+///     gradient: GradientField from ``sobel_gradient``.
+///     tilts: list[Tilt] to vote for, each at the price of one ``rsd_response_fused``.
+///     config: Optional RsdConfig; ``radii`` are the mean radii of the ellipses.
+///
+/// Returns:
+///     ResponseMap: the largest response over the tilts.
+#[pyfunction]
+#[pyo3(name = "rsd_response_fused_tilted", signature = (gradient, tilts, config=None))]
+fn rsd_response_fused_tilted_py(
+    py: Python<'_>,
+    gradient: &PyGradientField,
+    tilts: Vec<PyTilt>,
+    config: Option<&PyRsdConfig>,
+) -> PyResult<PyResponseMap> {
+    let gradient = &gradient.inner;
+    let cfg = config.map(|c| c.inner.clone()).unwrap_or_default();
+    let tilts: Vec<radsym::Tilt> = tilts.into_iter().map(|t| t.inner).collect();
+    let response = py
+        .detach(|| radsym::rsd_response_fused_tilted(gradient, &cfg, &tilts))
+        .map_err(to_pyerr)?;
+    Ok(PyResponseMap { inner: response })
+}
+
 /// Extract center proposals from a response map using non-maximum suppression.
 ///
 /// Args:
-///     response: ResponseMap from ``frst_response`` or ``rsd_response``.
+///     response: ResponseMap from ``frst_response`` or ``rsd_response_fused``.
 ///     nms_config: Optional NmsConfig controlling suppression radius, threshold, and budget.
 ///     polarity: One of ``"bright"``, ``"dark"``, ``"both"`` (default: ``"both"``).
 ///
@@ -609,15 +610,20 @@ fn detect_circles_with_diagnostics_py(
 
 /// Detect ellipses, such as circles seen at an angle.
 ///
-/// The same pipeline as ``detect_circles``, but every proposal is refined and
-/// scored as an ellipse.
+/// The same pipeline as ``detect_circles``, but an ellipse is fitted around every
+/// proposal. Its center is not quite the image of the circle's center, unless the
+/// camera is far away.
 ///
 /// Args:
 ///     image: 2D numpy array (uint8/uint16/float32, H x W).
 ///     config: Optional DetectCirclesConfig. ``radii`` and ``radius_hint`` are mean
-///         radii of the ellipses; its circle refinement settings are not used.
+///         radii of the ellipses; its circle refinement settings are not used. Let
+///         the radii start at the smallest semi-minor axis.
 ///     refinement: Optional EllipseRefineConfig, including the largest accepted
 ///         axis ratio.
+///     tilts: Optional list[Tilt] to vote for, each at the price of one vote. Helps
+///         in dense patterns seen at more than about 60 degrees. Needs
+///         ``proposer="rsd_fused"``.
 ///
 /// Returns:
 ///     list[EllipseDetection]: Detections sorted by descending support score.
@@ -626,26 +632,33 @@ fn detect_circles_with_diagnostics_py(
 ///     ValueError: if the image is empty, not 2-D, an unsupported
 ///         dtype, or a config is invalid.
 #[pyfunction]
-#[pyo3(name = "detect_ellipses", signature = (image, config=None, refinement=None))]
+#[pyo3(name = "detect_ellipses", signature = (image, config=None, refinement=None, tilts=None))]
 fn detect_ellipses_py(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
     config: Option<&PyDetectCirclesConfig>,
     refinement: Option<&PyEllipseRefineConfig>,
+    tilts: Option<Vec<PyTilt>>,
 ) -> PyResult<Vec<PyEllipseDetection>> {
-    let cfg = ellipses_config(config, refinement);
+    let cfg = ellipses_config(config, refinement, tilts);
     Ok(py_ellipses(detect_from_any(py, image, &cfg)?.0))
 }
 
 fn ellipses_config(
     config: Option<&PyDetectCirclesConfig>,
     refinement: Option<&PyEllipseRefineConfig>,
+    tilts: Option<Vec<PyTilt>>,
 ) -> radsym::DetectEllipsesConfig {
     let mut cfg =
         radsym::DetectEllipsesConfig::from(config.map(|c| c.inner.clone()).unwrap_or_default());
     if let Some(refinement) = refinement {
         cfg.refinement = refinement.inner.clone();
     }
+    cfg.tilts = tilts
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| t.inner)
+        .collect();
     cfg
 }
 
@@ -663,15 +676,16 @@ fn py_ellipses(found: Vec<radsym::EllipseDetection>) -> Vec<PyEllipseDetection> 
 #[pyfunction]
 #[pyo3(
     name = "detect_ellipses_with_diagnostics",
-    signature = (image, config=None, refinement=None)
+    signature = (image, config=None, refinement=None, tilts=None)
 )]
 fn detect_ellipses_with_diagnostics_py(
     py: Python<'_>,
     image: &Bound<'_, PyAny>,
     config: Option<&PyDetectCirclesConfig>,
     refinement: Option<&PyEllipseRefineConfig>,
+    tilts: Option<Vec<PyTilt>>,
 ) -> PyResult<(Vec<PyEllipseDetection>, PyDetectionDiagnostics)> {
-    let cfg = ellipses_config(config, refinement);
+    let cfg = ellipses_config(config, refinement, tilts);
     let (found, diagnostics) = detect_from_any(py, image, &cfg)?;
     Ok((
         py_ellipses(found),
@@ -845,6 +859,7 @@ fn radsym_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyHomographyEllipseRefineConfig>()?;
     m.add_class::<PyRadialCenterConfig>()?;
     m.add_class::<PyDetectCirclesConfig>()?;
+    m.add_class::<PyTilt>()?;
 
     // Result types
     m.add_class::<PySupportScore>()?;
@@ -874,7 +889,7 @@ fn radsym_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pyramid_level_image_py, m)?)?;
     m.add_function(wrap_pyfunction!(frst_response_py, m)?)?;
     m.add_function(wrap_pyfunction!(frst_response_homography_py, m)?)?;
-    m.add_function(wrap_pyfunction!(rsd_response_py, m)?)?;
+    m.add_function(wrap_pyfunction!(rsd_response_fused_tilted_py, m)?)?;
     m.add_function(wrap_pyfunction!(rsd_response_fused_py, m)?)?;
     m.add_function(wrap_pyfunction!(extract_proposals_py, m)?)?;
     m.add_function(wrap_pyfunction!(extract_rectified_proposals_py, m)?)?;

@@ -146,6 +146,16 @@ class RsdConfig:
     def smoothing_factor(self) -> float: ...
 
 @final
+class Tilt:
+    def __init__(self, axis_ratio: float, angle: float = 0.0) -> None: ...
+    @staticmethod
+    def all_directions(axis_ratio: float, directions: int) -> list[Tilt]: ...
+    @property
+    def axis_ratio(self) -> float: ...
+    @property
+    def angle(self) -> float: ...
+
+@final
 class NmsConfig:
     def __init__(
         self, radius: int = 5, threshold: float = 0.0, max_detections: int = 1000
@@ -215,7 +225,7 @@ class EllipseRefineConfig:
         normal_search_half_width: float = 6.0,
         min_inlier_coverage: float = 0.6,
         max_center_shift_fraction: float = 0.4,
-        max_axis_ratio: float = 2.5,
+        max_axis_ratio: float = 3.0,
         patch_radius: int = 12,
     ) -> None: ...
     @property
@@ -317,7 +327,7 @@ class DetectCirclesConfig:
         roi: Optional[tuple[int, int, int, int]] = None,
         *,
         radii: Optional[Sequence[int]] = None,
-        proposer: Literal["frst", "rsd", "rsd_fused"] = "frst",
+        proposer: Literal["frst", "rsd_fused"] = "frst",
     ) -> None: ...
     @property
     def frst(self) -> FrstConfig: ...
@@ -332,7 +342,7 @@ class DetectCirclesConfig:
     @property
     def gradient_operator(self) -> Literal["sobel", "scharr"]: ...
     @property
-    def proposer(self) -> Literal["frst", "rsd", "rsd_fused"]: ...
+    def proposer(self) -> Literal["frst", "rsd_fused"]: ...
     @property
     def radii(self) -> list[int]: ...
     @property
@@ -524,6 +534,7 @@ def detect_ellipses(
     image: _Image,
     config: Optional[DetectCirclesConfig] = None,
     refinement: Optional[EllipseRefineConfig] = None,
+    tilts: Optional[Sequence[Tilt]] = None,
 ) -> list[EllipseDetection]: ...
 def detect_circles_with_diagnostics(
     image: _Image, config: Optional[DetectCirclesConfig] = None
@@ -532,6 +543,7 @@ def detect_ellipses_with_diagnostics(
     image: _Image,
     config: Optional[DetectCirclesConfig] = None,
     refinement: Optional[EllipseRefineConfig] = None,
+    tilts: Optional[Sequence[Tilt]] = None,
 ) -> tuple[list[EllipseDetection], DetectionDiagnostics]: ...
 
 # Gradient and pyramid
@@ -551,9 +563,11 @@ def frst_response_homography(
     grid: RectifiedGrid,
     config: Optional[FrstConfig] = None,
 ) -> RectifiedResponseMap: ...
-def rsd_response(gradient: GradientField, config: Optional[RsdConfig] = None) -> ResponseMap: ...
 def rsd_response_fused(
     gradient: GradientField, config: Optional[RsdConfig] = None
+) -> ResponseMap: ...
+def rsd_response_fused_tilted(
+    gradient: GradientField, tilts: Sequence[Tilt], config: Optional[RsdConfig] = None
 ) -> ResponseMap: ...
 def extract_proposals(
     response: ResponseMap, nms_config: Optional[NmsConfig] = None, polarity: _Polarity = "both"

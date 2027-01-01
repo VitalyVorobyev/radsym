@@ -2,7 +2,8 @@ use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_m
 
 use radsym::core::gradient::{GradientField, sobel_gradient, thin_gradient};
 use radsym::core::image_view::OwnedImage;
-use radsym::propose::rsd::{RsdConfig, rsd_response, rsd_response_fused};
+use radsym::propose::rsd::{RsdConfig, rsd_response_fused, rsd_response_fused_tilted};
+use radsym::propose::tilt::Tilt;
 
 // Realistic radii band (also used to derive median radius for smoothing).
 const RADII: [u32; 5] = [8, 10, 12, 14, 16];
@@ -261,22 +262,6 @@ fn bench_vote_isolated(c: &mut Criterion) {
     group.finish();
 }
 
-fn bench_rsd(c: &mut Criterion) {
-    let mut config = RsdConfig::default();
-    config.radii = RADII.to_vec();
-
-    let mut group = c.benchmark_group("rsd");
-    for &size in &[256, 512, 1024] {
-        let image = make_disk_image(size);
-        let gradient = sobel_gradient(&image.view()).unwrap();
-        group.throughput(Throughput::Elements((size * size) as u64));
-        group.bench_with_input(BenchmarkId::from_parameter(size), &gradient, |b, grad| {
-            b.iter(|| rsd_response(grad, &config).unwrap());
-        });
-    }
-    group.finish();
-}
-
 fn bench_rsd_fused(c: &mut Criterion) {
     let mut config = RsdConfig::default();
     config.radii = RADII.to_vec();
@@ -293,13 +278,30 @@ fn bench_rsd_fused(c: &mut Criterion) {
     group.finish();
 }
 
+/// The same vote for ellipses of one tilt: one fused pass each.
+fn bench_rsd_fused_tilted(c: &mut Criterion) {
+    let mut config = RsdConfig::default();
+    config.radii = RADII.to_vec();
+    let image = make_disk_image(512);
+    let gradient = sobel_gradient(&image.view()).unwrap();
+
+    let mut group = c.benchmark_group("rsd_fused_tilted");
+    for directions in [0usize, 1, 4, 6] {
+        let tilts = Tilt::all_directions(0.45, directions);
+        group.bench_with_input(BenchmarkId::from_parameter(tilts.len()), &tilts, |b, t| {
+            b.iter(|| rsd_response_fused_tilted(&gradient, &config, t).unwrap());
+        });
+    }
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_thin_gradient,
     bench_rsd_thinning_effect,
     bench_rsd_stages,
     bench_vote_isolated,
-    bench_rsd,
-    bench_rsd_fused
+    bench_rsd_fused,
+    bench_rsd_fused_tilted
 );
 criterion_main!(benches);

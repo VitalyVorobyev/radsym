@@ -127,12 +127,7 @@
           "const": "frst"
         },
         {
-          "description": "`rsd_response`: magnitude votes only; ignores\n`alpha`.",
-          "type": "string",
-          "const": "rsd"
-        },
-        {
-          "description": "`rsd_response_fused`: faster, but its peaks can lie elsewhere; ignores\n`alpha`.",
+          "description": "`rsd_response_fused`: several times faster. Needs\nmore proposals to reach all targets in strong noise; ignores\n`alpha`.",
           "type": "string",
           "const": "rsd_fused"
         }
