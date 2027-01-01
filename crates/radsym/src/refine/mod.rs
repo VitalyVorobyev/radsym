@@ -24,3 +24,4 @@ mod circle_fit;
 mod contour;
 mod edge_profiles;
 mod ellipse_fit;
+mod gradient_ellipse;

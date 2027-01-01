@@ -17,7 +17,7 @@ use crate::propose::frst::{FrstConfig, FrstTuning, frst_response};
 use crate::propose::rsd::{RsdConfig, rsd_response, rsd_response_fused};
 use crate::propose::seed::Proposal;
 use crate::refine::circle::{CircleRefineConfig, refine_circle_with_polarity};
-use crate::refine::ellipse::{EllipseRefineConfig, refine_ellipse_with_polarity};
+use crate::refine::ellipse::{EllipseRefineConfig, find_ellipse};
 use crate::refine::result::{RefinementResult, RefinementStatus, Uncertainty};
 use crate::support::radial_profile::peak_radius;
 use crate::support::score::{
@@ -132,9 +132,6 @@ const DEFAULT_MIN_SCORE: Scalar = 0.5;
 /// A refined shape has to lie on its edge, up to this many pixels. Otherwise a
 /// wrong shape gets the score of a strong edge nearby.
 const MAX_EDGE_OFFSET: Scalar = 2.0;
-
-/// Further attempts of [`detect_ellipses`] to refine a proposal.
-const ELLIPSE_RESTARTS: usize = 2;
 
 impl DetectCirclesConfig {
     /// Validate this configuration and those of all stages.
@@ -451,23 +448,24 @@ pub fn detect_ellipses_with_diagnostics<P: SourcePixel>(
 ) -> Result<(Vec<EllipseDetection>, DetectionDiagnostics)> {
     config.validate()?;
     let DetectEllipsesConfig { search, refinement } = config;
+    // The radii are not empty.
+    let radii = (
+        search.radii.iter().min().map_or(0.0, |&r| r as Scalar),
+        search.radii.iter().max().map_or(0.0, |&r| r as Scalar),
+    );
     run_detection(
         image,
         search,
         |gradient, circle| {
-            // The proposal's radius is often one of the axes rather than their mean.
-            // A failed attempt still ends closer to the target: start over there.
-            let refine = |start: Circle| {
-                refine_ellipse_with_polarity(gradient, &start.into(), search.polarity, refinement)
-            };
-            let mut result = refine(*circle)?;
-            for _ in 0..ELLIPSE_RESTARTS {
-                if result.uncertainty.is_some() {
-                    break;
-                }
-                result = refine(result.hypothesis.mean_circle())?;
-            }
-            Ok(result)
+            let scoring = &search.advanced.scoring;
+            find_ellipse(
+                gradient,
+                circle,
+                radii,
+                search.polarity,
+                refinement,
+                scoring,
+            )
         },
         |gradient, ellipse, max_offset| {
             let scoring = &search.advanced.scoring;
